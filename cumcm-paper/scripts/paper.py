@@ -100,6 +100,8 @@ def validate_markdown(text):
     validate_markers(text)
     if not re.search(r"^#{1,3}\s+摘\s*要\s*$", text.split(BODY)[0], re.M):
         raise ValueError("Add a Markdown 摘要 heading before the body marker")
+    if re.search(r"^#{4,}\s+", text, re.M):
+        raise ValueError("国赛版式只允许三级标题：把 #### 及更深的标题改成“（1）加粗引导词。”段落")
 
 
 def bind_paper(source, manifest):
@@ -245,8 +247,17 @@ def pdf_structure(pdf, aux, latex, backend):
     else:
         raise ValueError("没有可用的 PDF 校验后端：请安装 PyMuPDF，或 poppler-utils")
 
-    footer_numbered = all(bool(re.search(rf"(?:^|\n)\s*{number}\s*$", text.strip()))
-                          for number, text in enumerate(footers, 1))
+    def page_number(index, page_text):
+        """首页不编页码；第 2 页起显示 k-1，正文与页脚编号对齐。"""
+        lines = [line.strip() for line in page_text.strip().splitlines() if line.strip()]
+        last = lines[-1] if lines else ""
+        if index == 1:
+            return not last.isdigit()
+        return last.isdigit() and int(last) == index - 1
+
+    footer_numbered = all(page_number(index, text) for index, text in enumerate(footers, 1))
+    second_page = [line.strip() for line in page_two.strip().splitlines() if line.strip()]
+    body_heading_ok = bool(second_page) and second_page[0].startswith("一、")
     gaps, fill = None, None
     if len(cover) >= 3:
         head = [line for line in cover[:5] if "摘" in line[2] or "要" in line[2]]
@@ -262,18 +273,58 @@ def pdf_structure(pdf, aux, latex, backend):
     checks = {
         "abstract_one_page": pages["body"] == 2,
         "abstract_keywords_on_page_one": "关键词" in page_one and "关键词" not in page_two,
+        # 第 2 页必须直接从“一、问题重述”开始：摘要没有偷跑到正文页，也没有多余空页。
+        "body_starts_with_section": body_heading_ok,
         "body_at_most_30_pages": pages["appendix"] - pages["body"] <= 30,
         "a4": a4,
         "within_20_megabytes": Path(pdf).stat().st_size <= 20_000_000,
         "empty_pdf_author": not author.strip(),
         "no_generated_toc": r"\tableofcontents" not in latex,
         "continuous_footer_numbers": footer_numbered,
-        "abstract_heading_tight": bool(gaps) and gaps[0] <= 34 and gaps[1] <= 28,
+        # 首页：标题→“摘 要”≈14pt 间距（顶端差约 32pt），“摘 要”→首行≈10pt（约 27pt）。
+        "abstract_heading_tight": bool(gaps) and 28 <= gaps[0] <= 38 and 22 <= gaps[1] <= 31,
         # 只卡下限：留白过多要补内容。贴底（>0.95）不判失败，但会在 warnings 里提示余量不足。
         "abstract_fills_page": fill is not None and (fill >= 0.80 or not long_paper),
     }
     return dict(pages=count, body_starts=pages["body"], appendix_starts=pages["appendix"],
                 cover_gaps=gaps, cover_fill=fill, short_paper=not long_paper, checks=checks)
+
+
+def layout_warnings(tex_text, abstract):
+    """版式静态审计：不判失败，但会把违反版式规范的位置逐条列出来。"""
+    warnings = []
+    specs = re.findall(r"\\begin\{longtable\}\[\]\{@\{\\extracolsep\{\\fill\}\}([lcr]+)@\{\}",
+                       tex_text)
+    specs += re.findall(r"\\begin\{tabularx\}\{[^}]*\}\{([^}]*)\}", tex_text)
+    for spec in specs:
+        if spec.count("c") >= 5:
+            warnings.append({"type": "table_many_c_columns", "columns": spec,
+                             "note": "5 个以上 c 列会把文字列挤成一字宽：长表头用 \\makecell 折两行，"
+                                     "第一列给 p{0.28\\linewidth}，表内降到 \\small。"})
+            break
+    stray = [number for number, line in enumerate(tex_text.splitlines(), 1)
+             if "\\noindent" in line and "关键词" not in line]
+    if stray:
+        warnings.append({"type": "noindent_misuse", "lines": stray[:8],
+                         "note": "除关键词行外不要用 \\noindent：正文与公式后的段落必须保留两字符首行缩进。"})
+    for block in re.findall(r"\\section\{[^}]*符号说明[^}]*\}(.*?)(?=\\section\{|\\clearpage)",
+                            tex_text, re.S):
+        for row in re.findall(r"^([^\n]*&[^\n]*)\\\\\s*$", block, re.M):
+            cells = row.split("&")
+            if len(cells) >= 2:
+                symbol = cells[1]
+                # 一行两个符号：要么两个 $...$，要么两个 \(...\)，或逗号分隔的数学项。
+                pairs = symbol.count("$") // 2 + symbol.count("\\(")
+                if pairs >= 2:
+                    warnings.append({"type": "symbol_row_packed", "row": row.strip()[:60],
+                                     "note": "符号表一行只写一个符号：宁可表格长两行，"
+                                             "也不要把两个符号堆在一起。"})
+                    break
+    if abstract and "针对问题" not in abstract:
+        warnings.append({"type": "abstract_question_lead",
+                         "note": "摘要每问用加粗的“针对问题 1、”开头（连“针对”一起加粗），"
+                                 "每问 3–4 行、只留模型+方法+绑定数字。"})
+    return warnings
 
 
 def review_warnings(text, abstract):
@@ -314,35 +365,87 @@ def project_dependencies(recorder, project, temporary):
 # ---------------------------------------------------------------- 编译主流程
 
 def annotate_tex(tex_text):
-    """对转出的 tex 做版式后处理：摘要标题、关键词、三线表、参考文献字号。"""
+    """对转出的 tex 做版式后处理：摘要标题、关键词、标题编号、三线表、页码起点。"""
     tex_text = re.sub(r"\\section\{\s*摘\s*要\s*\}(\\label\{[^}]*\})?", r"\\cumcmabstract",
                       tex_text, count=1)
+    # 首页不编页码、正文从 1 起：page 计数器在正文处重置，但 aux 里仍记物理页号，
+    # 这样“摘要是否单独一页”“正文是否超页”这类判断不受编号偏移影响。
+    if r"\cumcmPageMark" not in tex_text:
+        tex_text = tex_text.replace(
+            r"\begin{document}",
+            "\\makeatletter\n"
+            "\\newcommand{\\cumcmPageMark}[1]{\\immediate\\write\\@auxout{\\string\\newlabel{#1}"
+            "{{\\the\\numexpr\\value{page}\\relax}{\\the\\numexpr\\value{page}\\relax}}}}\n"
+            "\\makeatother\n\\begin{document}", 1)
+    # pandoc 会把连写的 \clearpage\label{...} 拆成两行，替换必须容忍中间空白。
+    body_mark = re.compile(r"\\clearpage\s*\\label\{cumcm-body\}")
+    appendix_mark = re.compile(r"\\clearpage\s*\\label\{cumcm-appendix\}")
     if r"\cumcmabstract" in tex_text:
-        tex_text = tex_text.replace(r"\clearpage\label{cumcm-body}",
-                                    "\\par\\endgroup\n\\clearpage\\label{cumcm-body}", 1)
-    tex_text = tex_text.replace("\n\n\\textbf{关键词}", "\n\n\\noindent\\textbf{关键词}")
+        tex_text = body_mark.sub(
+            "\\\\par\\\\endgroup\n\\\\clearpage\\\\pagestyle{plain}"
+            "\\\\cumcmPageMark{cumcm-body}", tex_text, count=1)
+    tex_text = appendix_mark.sub(
+        "\\\\clearpage\\\\cumcmPageMark{cumcm-appendix}", tex_text, count=1)
+    tex_text = normalize_headings(tex_text)
+    tex_text = normalize_keywords(tex_text)
+    # 表格一律锁死原位：符号表等不允许漂到下一页，只在本章留一句“见表”。
+    tex_text = re.sub(r"\\begin\{table\}(?:\[[^\]]*\])?", r"\\begin{table}[H]", tex_text)
     if r"\section*{参考文献}" in tex_text:
         tex_text = tex_text.replace(r"\section*{参考文献}",
                                     "\\section*{参考文献}\\begingroup\\small", 1)
-        tex_text = tex_text.replace(r"\clearpage\label{cumcm-appendix}",
-                                    "\\endgroup\n\\clearpage\\label{cumcm-appendix}", 1)
 
-    def keep_table(match):
-        rows = match.group(0).count("\\\\")
-        if rows > 18:
-            return match.group(0)
-        return "\\needspace{%.1fcm}\n%s" % (min(0.5 * rows + 1.5, 5.2), match.group(0))
-
-    tex_text = TABLE.sub(keep_table, tex_text)
+    # pandoc 会在每张表前插 \needspace{5.2cm} 防止表被劈开，但实测它会把
+    # 明明放得下的符号表整块顶到下一页，留下大半页空白（国奖稿不允许）。
+    # longtable 自带 \endhead 会续排表头，撕开也比留白页好看，故整段删掉。
+    tex_text = re.sub(r"\\needspace\{[^}]*\}", "", tex_text)
     tex_text = tex_text.replace(r"\begin{longtable}[]{@{}",
                                 r"\begin{longtable}[]{@{\extracolsep{\fill}}")
-    spec = re.compile(r"\\begin\{longtable\}\[\]\{@\{\\extracolsep\{\\fill\}\}\}([lcr]+)@\{\}")
+    # pandoc 的列声明以 "{@{}lll@{}}" 结尾（两个右括号）：整段吃掉再重建，避免多一个 }。
+    spec = re.compile(r"\\begin\{longtable\}\[\]\{@\{\\extracolsep\{\\fill\}\}"
+                      r"([lcr]+)@\{\}\}")
 
     def center_columns(match):
         return ("\\begin{longtable}[]{@{\\extracolsep{\\fill}}" +
                 "c" * len(match.group(1)) + "@{}}")
 
     return spec.sub(center_columns, tex_text)
+
+
+# 标题里手写的编号（“一、”“5.1 ”）在自动编号下会重复：统一剥掉，由模板编号。
+HEADING_NUMBER = re.compile(r"^\s*(?:[一二三四五六七八九十]+、|\d+(?:\.\d+)*[\.、]?)\s*")
+
+
+def normalize_headings(tex_text):
+    """剥掉各级标题开头手写的编号；同时把 4 级标题降级成缩进的（n）段落。"""
+
+    def section(match):
+        title = HEADING_NUMBER.sub("", match.group(2)).strip()
+        return f"\\{match.group(1)}{{{title}}}"
+
+    tex_text = re.sub(r"\\(section|subsection|subsubsection)\{([^{}]*)\}", section, tex_text)
+    # pandoc 把 #### 映射成 \paragraph：国赛只允许三级标题，降级为（n）引导段落。
+    tex_text = re.sub(r"\\paragraph\{([^{}]*)\}", r"\\textbf{\1}。", tex_text)
+    return tex_text
+
+
+KEYWORDS_LABEL = re.compile(r"(?:\\noindent)?\\textbf\{关键词[：:]?\}[：:]?[\s\u3000]*")
+
+
+def normalize_keywords(tex_text):
+    """关键词行：标签统一成加粗的“关键词：”，词间改两个全角空格，行前留 12pt。"""
+    match = KEYWORDS_LABEL.search(tex_text)
+    if not match:
+        return tex_text
+    head = tex_text[:match.start()]
+    tail = tex_text[match.end():]
+    end = re.search(r"\n\s*\n|\n\s*\\", tail)
+    words = tail[:end.start()] if end else tail
+    rest = tail[end.start():] if end else ""
+    words = re.sub(r"[；;、]", "\u3000\u3000", words)
+    words = re.sub(r"[ \t]*\n[ \t]*", "", words)
+    words = re.sub(r"[\u3000 ]{2,}", "\u3000\u3000", words).strip(" \u3000")
+    label = "\\vspace{12pt}\n\\noindent\\textbf{关键词：}"
+    return head + label + ("\u3000\u3000" if words else "") + words + rest
 
 
 def pandoc_to_tex(markdown, tex, workdir, ctex):
@@ -435,6 +538,7 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
         files["paper.pdf"].write_bytes(pdf.read_bytes())
 
     warnings = review_warnings(expanded, raw_abstract)
+    warnings.extend(layout_warnings(files["paper.tex"].read_text(encoding="utf-8"), raw_abstract))
     if structure["cover_fill"] is not None and structure["cover_fill"] > 0.95:
         warnings.append({"type": "abstract_fill_tight", "fill": structure["cover_fill"],
                          "note": "摘要排到 95% 以上，贴底排版：再多两三行就会把关键词顶到第二页，"

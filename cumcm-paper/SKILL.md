@@ -23,9 +23,9 @@ description: 专用于全国大学生数学建模竞赛（CUMCM、数模国赛�
 | **启动前** | `references/delivery.md` 的"环境自检"节 | 跑 `env_check.py`，提前解决依赖 |
 | **流程骨架**（9 阶段怎么流转） | `references/workflow.md` | 每阶段输入/产物/验收、命令、回退 |
 | **阶段 1–3 审题·数据·建模** | `references/modeling.md` | 审题审核点、数据体检、路线阶梯、路线审核点、小规模试算、模型定型、按题型验证 |
-| **阶段 7 写作** | `references/writing.md` | 摘要、问题分析、符号、模型、求解、评价各模块硬规范 + 公式 + 排版 + 反 AI 腔 + 文献 |
+| **阶段 7 写作** | `references/writing.md` | 摘要、问题分析、符号、模型、求解、评价各模块硬规范 + **版式（中文编号三级标题、缩进、符号表、三线表）** + 公式 + 反 AI 腔 + 文献 |
 | **阶段 7 对标**（可选，想冲高分时） | `references/benchmark.md` | 逐节拆解公开优秀论文、章内五节骨架、八个深度动作、差异清单模板、对标红线 |
-| **阶段 7 图表** | `references/figures.md` | 图表工具选择（matplotlib/Graphviz/TikZ）、制作与排版规范、自查清单 |
+| **阶段 7 图表** | `references/figures.md` | 图表工具选择（matplotlib/Graphviz/TikZ）、**图 1 场景示意图 + 图 2 技术路线图**、图例防压线与表格防挤压、制作与排版规范、自查清单 |
 | **阶段 8 审稿** | `references/review.md` | 隔离子 Agent 独立审稿、审查维度、回修 |
 | **阶段 9 交付** | `references/delivery.md`、`references/originality.md` | 编译 PDF、数值绑定、无意重复检查 |
 | **最后 提交打包** | `references/submission.md` | 提交内容、命名规则、MD5 流程、匿名与 AI 痕迹清查、桌面两个文件夹 |

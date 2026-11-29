@@ -1,49 +1,94 @@
+% 国赛版式（对标 2026 高教社杯 C119 国奖稿）：纯黑白、三级标题、中文编号、首页独立成页。
+% 本节由 pandoc -H 注入 ctexart 导言区，改版式只改这里和 references/writing.md。
 \usepackage{longtable}
+\usepackage{tabularx}
 \usepackage{float}
-\floatplacement{figure}{H}
-\AtBeginDocument{\pagestyle{plain}}
-% ===== 排版规范（对齐国赛优秀论文范本，详见 references/writing.md）=====
-% 1) 全篇段落首行缩进两字符，含每个标题后的第一段（indentfirst 强制）。
 \usepackage{indentfirst}
+\usepackage{etoolbox}
+\usepackage{needspace}
+\IfFileExists{makecell.sty}{\usepackage{makecell}}{}
+\floatplacement{figure}{H}
+\floatplacement{table}{H}
+% pandoc 默认 \setcounter{secnumdepth}{-\maxdimen} 关掉编号；国赛稿必须自动编号。
+\setcounter{secnumdepth}{3}
+% 首页（标题+摘要）不编页码，正文第一页显示 1：页计数器保持物理页号（aux 里的定位
+% 不受影响），只是把显示的页码整体减一，首页的 0 由 \thispagestyle{empty} 隐去。
+\AtBeginDocument{\pagestyle{empty}}
+\makeatletter
+\renewcommand{\thepage}{\the\numexpr\value{page}-1\relax}
+\makeatother
+
+% 1) 正文：宋体小四、西文与数字 Times New Roman、首行缩进两字符、行距 1.25、段间 0。
 \setlength{\parindent}{2\ccwd}
-% 2) 行距略收紧到 1.25 倍（基线约 1.44 倍字号），比默认 1.56 更接近优秀论文的紧凑版式；
-%    段间不留额外空白，靠首行缩进区分段落。
-\linespread{1.2}
+\linespread{1.25}
 \setlength{\parskip}{0pt}
 \AtBeginDocument{\setlength{\parskip}{0pt}}
-% 3) 图注在图下方、表注在表上方，图表题居中加粗，图表严格居中、保持比例。
+\IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{}
+% 2) 图表题：图注在下、表注在上，黑体五号居中加粗，编号与标题之间空两格（不写冒号）。
 \usepackage{caption}
 \captionsetup{font={small,bf},labelsep=quad,singlelinecheck=true,skip=6pt}
 \captionsetup[table]{position=above}
-% 3b) 表格统一小一号、三线表左右顶到版心边界（所有表线等宽），列间自动拉开。
-\usepackage{etoolbox}
-\usepackage{needspace}
-\AtBeginEnvironment{longtable}{\small\renewcommand{\arraystretch}{1.05}}
-\setlength{\tabcolsep}{7pt}
+
+% 3) 三线表：表内五号字、行高 1.22、列间距 5pt，左右顶满版心。
+\AtBeginEnvironment{longtable}{\small\renewcommand{\arraystretch}{1.22}}
+\AtBeginEnvironment{table}{\small\renewcommand{\arraystretch}{1.22}}
+\setlength{\tabcolsep}{5pt}
 \setlength{\LTleft}{0pt}
 \setlength{\LTright}{0pt}
-% 4) 标题层级：一级章黑体小三居中，二级黑体四号左对齐，三级黑体小四左对齐。
+
+% 4) 标题层级：严格三级，全黑。
+%    一级：中文大写数字加顿号（一、问题重述），居中、黑体 15pt、段前 14pt 段后 8pt；
+%    二级 5.1 / 三级 5.2.1：左对齐、黑体 12pt（与正文同号）、段前 8/6pt 段后 4/3pt。
 \ctexset{
-  section={format={\heiti\zihao{-3}\centering},beforeskip=1.9ex,afterskip=2.0ex},
-  subsection={format={\heiti\zihao{4}},beforeskip=1.2ex,afterskip=0.9ex},
-  subsubsection={format={\heiti\zihao{-4}},beforeskip=1.0ex,afterskip=0.8ex}
+  section={
+    name={,、},
+    number={\chinese{section}},
+    aftername={},
+    format={\heiti\fontsize{15}{18}\selectfont\bfseries\centering},
+    beforeskip=14pt,
+    afterskip=8pt
+  },
+  subsection={
+    aftername={\hspace{0.5em}},
+    format={\heiti\fontsize{12}{14.4}\selectfont\bfseries\raggedright},
+    beforeskip=8pt,
+    afterskip=4pt
+  },
+  subsubsection={
+    aftername={\hspace{0.5em}},
+    format={\heiti\fontsize{12}{14.4}\selectfont\bfseries\raggedright},
+    beforeskip=6pt,
+    afterskip=3pt
+  },
+  paragraph={
+    format={\heiti\fontsize{12}{14.4}\selectfont\bfseries},
+    beforeskip=3pt,
+    afterskip=0pt
+  }
 }
-% 5) 论文最大标题：黑体三号居中，贴版心顶部（不额外留白），无作者、无日期。
-%    标题与“摘要”之间只留约 0.8 行，摘要标题四号黑体居中——与国赛优秀论文首页一致。
+\renewcommand{\thesection}{\chinese{section}}
+\renewcommand{\thesubsection}{\arabic{section}.\arabic{subsection}}
+\renewcommand{\thesubsubsection}{\arabic{section}.\arabic{subsection}.\arabic{subsubsection}}
+
+% 5) 论文大标题：黑体三号（16pt）居中、贴版心顶部，首页不编页码；
+%    标题与“摘 要”间距 14pt，“摘 要”与正文首段 10pt（关键词前的 12pt 由 paper.py 补）。
+% article.cls 的 \maketitle 会在正文后强塞 \thispagestyle{plain}，所以整条重定义，
+% 而不是只改 \@maketitle（否则首页页码去不掉）。
 \makeatletter
-\def\@maketitle{%
-  \newpage\vspace*{-1.78em}%
+\renewcommand{\maketitle}{%
+  \newpage\thispagestyle{empty}%
+  \vspace*{-1.78em}%
   {\centering{\heiti\zihao{3}\@title\par}}%
-  \vskip 0.72em}
+  \vskip 14pt}
 \makeatother
-% 摘要标题单独控制：不用 \section（那会带上 1.9ex 的段前空白）。字号四号、黑体、居中。
-% 摘要页正文行距单独设为约 19.1pt（与优秀论文首页一致，也让摘要撑满第一页）；
-% 摘要结束处用 \par\endgroup 收口（paper.py 会在正文标记前补上）。
+
+% 摘要标题：黑体四号 14pt 居中，不用 \section（那会带 14pt 段前空白）。
+% 摘要正文行距 1.24，收口由 paper.py 在正文标记前补 \par\endgroup。
 \newcommand{\cumcmabstract}{%
   \par\nobreak
   {\centering{\heiti\zihao{4}\bfseries 摘\hspace{0.5em}要}\par}%
-  \vspace{0.05em}%
-  \begingroup\linespread{1.31}\selectfont}
+  \vspace{10pt}%
+  \begingroup\linespread{1.24}\selectfont}
 
 % 6) 正文强调（\textbf）沿用宋体加粗而非换黑体：与 Word 出稿的国赛论文一致，
 %    避免整页 12pt 正文里夹黑体字显得“一块一块发粗”。

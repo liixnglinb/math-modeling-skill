@@ -55,6 +55,43 @@ def reproduce(project, name, input_name):
     return folder, command
 
 
+def test_layout_audit(isolated):
+    """版式探针：符号表一行两符号、5 个 c 列的宽表都要被静态审计抓到；标题自动编号且居中。"""
+    folder = isolated / "layout"
+    folder.mkdir()
+    (folder / "results.json").write_text(json.dumps({"score": 1.234}), encoding="utf-8")
+    (folder / "claims.json").write_text(json.dumps({
+        "s": {"file": "results.json", "key": "/score", "question": "Q1",
+              "evidence": "solve.py", "format": ".2f"}}), encoding="utf-8")
+    (folder / "paper.md").write_text(
+        "---\ntitle: \"版式探针\"\n---\n\n# 摘要\n\n"
+        "**针对问题 1、**用探针检查排版，数值为 {{claim:s}}。\n\n"
+        "**关键词：**甲；乙；丙\n\n<!-- cumcm:body -->\n\n# 问题重述\n\n探针正文。\n\n"
+        "# 符号说明\n\n| 序号 | 符号 | 含义 | 单位 |\n| --- | --- | --- | --- |\n"
+        "| 1 | $\\Omega$, $R_0$ | 两个符号挤一行 | — |\n| 2 | $P$ | 功率 | kW |\n\n"
+        "表 1  符号表\n\n| 指标 | 甲 | 乙 | 丙 | 丁 | 戊 |\n| --- | --- | --- | --- | --- | --- |\n"
+        "| 数值 | 1 | 2 | 3 | 4 | 5 |\n\n表 2  宽表\n\n<!-- cumcm:appendix -->\n\n# 参考文献\n",
+        encoding="utf-8")
+    cli(SCRIPTS / "paper.py", folder / "paper.md", folder / "claims.json", "--out", folder / "build")
+    audit = load(folder / "build" / "paper-audit.json")
+    kinds = {warning["type"] for warning in audit["warnings"]}
+    assert "symbol_row_packed" in kinds, kinds
+    assert "table_many_c_columns" in kinds, kinds
+    assert audit["checks"]["body_starts_with_section"], audit["checks"]
+    assert audit["checks"]["continuous_footer_numbers"], audit["checks"]
+    tex = (folder / "build" / "paper.tex").read_text(encoding="utf-8")
+    assert "\\textbf{关键词：}" in tex and "甲\u3000\u3000乙" in tex, "keywords not normalized"
+    assert "\\floatplacement{table}{H}" in tex, "tables must be pinned with [H]"
+    assert "\\needspace" not in tex, "pandoc 的 needspace 会把放得下的表顶成空白页"
+    import pymupdf
+    with pymupdf.open(folder / "build" / "paper.pdf") as doc:
+        words = doc[1].get_text("words")
+    head = [word for word in words if abs(word[1] - words[0][1]) < 3]
+    left, right = min(word[0] for word in head), max(word[2] for word in head)
+    assert abs((left + right) / 2 - 595.28 / 2) < 12, "一级标题必须居中"
+    assert "".join(word[4] for word in head).startswith("一、问题重述"), head
+
+
 def test_abstract_overflow(isolated):
     """摘要写超了必须被拦住，不能悄悄把关键词挤到第 2 页。"""
     folder = isolated / "overflow"
@@ -157,10 +194,11 @@ def main():
                    for hit in pdf_overlap["corpus_matches"])
 
         test_abstract_overflow(isolated)
+        test_layout_audit(isolated)
         test_engine_fallback(isolated)
         test_package_whitelist(isolated, opt)
     print("Two papers reproduced; missing materials, infeasibility, changed numbers and overlap verified.")
-    print("Abstract overflow, engine fallback and AI-disclosure whitelist verified.")
+    print("Abstract overflow, layout audit, engine fallback and AI-disclosure whitelist verified.")
 
 
 if __name__ == "__main__":
