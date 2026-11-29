@@ -83,6 +83,20 @@ def test_layout_audit(isolated):
     assert "\\textbf{关键词：}" in tex and "甲\u3000\u3000乙" in tex, "keywords not normalized"
     assert "\\floatplacement{table}{H}" in tex, "tables must be pinned with [H]"
     assert "\\needspace" not in tex, "pandoc 的 needspace 会把放得下的表顶成空白页"
+    assert "\\endfoot" in tex, "跨页表格的中间页没有底线：必须补 \\endfoot"
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paper_mod", SCRIPTS / "paper.py")
+    paper_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(paper_mod)
+    prose = ("\\section{模型评价与改进}\\label{x}\n\\subsection{模型优点}\n"
+             "第一，框架统一。第二，求解快。\n\\clearpage\n")
+    kinds = {warning["type"] for warning in paper_mod.layout_warnings(prose, "")}
+    assert "evaluation_not_itemized" in kinds, kinds
+    itemized = prose.replace(
+        "第一，框架统一。第二，求解快。\n",
+        "".join("（%d）第 %d 条。\n\n" % (n, n) for n in range(1, 7)))
+    kinds = {warning["type"] for warning in paper_mod.layout_warnings(itemized, "")}
+    assert "evaluation_not_itemized" not in kinds, kinds
     import pymupdf
     with pymupdf.open(folder / "build" / "paper.pdf") as doc:
         words = doc[1].get_text("words")

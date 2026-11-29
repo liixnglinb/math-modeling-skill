@@ -324,6 +324,15 @@ def layout_warnings(tex_text, abstract):
         warnings.append({"type": "abstract_question_lead",
                          "note": "摘要每问用加粗的“针对问题 1、”开头（连“针对”一起加粗），"
                                  "每问 3–4 行、只留模型+方法+绑定数字。"})
+    for block in re.findall(r"\\section\{[^}]*模型评价[^}]*\}(.*?)"
+                            r"(?=\\section\*?\{|\\clearpage|\\end\{document\})",
+                            tex_text, re.S):
+        items = len(re.findall(r"[（(]\s*\d+\s*[）)]", block))
+        if items < 6:
+            warnings.append({"type": "evaluation_not_itemized", "items": items,
+                             "note": "模型评价与改进必须分条：优点 / 缺点 / 改进与展望三节，"
+                                     "每条以“（1）”起头独立成段，不要写成大段散文。"})
+        break
     return warnings
 
 
@@ -398,6 +407,14 @@ def annotate_tex(tex_text):
     # 明明放得下的符号表整块顶到下一页，留下大半页空白（国奖稿不允许）。
     # longtable 自带 \endhead 会续排表头，撕开也比留白页好看，故整段删掉。
     tex_text = re.sub(r"\\needspace\{[^}]*\}", "", tex_text)
+    # 跨页表格：pandoc 只给 \endlastfoot 收尾，中间页的表格片段就没有底线，
+    # 翻页后成了一张"开口"的表。补一个 \endfoot（内容同样是 \bottomrule），
+    # 让每一页的片段都自带顶线 + 表头 + 底线。
+    tex_text = re.sub(
+        r"\\bottomrule\\noalign\{\}(\s*)\\endlastfoot",
+        "\\\\bottomrule\\\\noalign{}\\1\\\\endfoot\n\\\\bottomrule\\\\noalign{}\\1"
+        "\\\\endlastfoot",
+        tex_text)
     tex_text = tex_text.replace(r"\begin{longtable}[]{@{}",
                                 r"\begin{longtable}[]{@{\extracolsep{\fill}}")
     # pandoc 的列声明以 "{@{}lll@{}}" 结尾（两个右括号）：整段吃掉再重建，避免多一个 }。
