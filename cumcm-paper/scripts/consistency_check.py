@@ -1,0 +1,321 @@
+"""Static checks for references, terminology, symbols and assumption boundaries.
+
+术语表存在时，禁用别名是 error；其余检查是给独立审稿人的非阻塞线索。
+可独立运行，也可由 paper.py 在编译与 --check 时调用。
+"""
+
+import argparse
+import json
+from pathlib import Path
+import re
+
+
+CHECK_TYPES = (
+    "term_alias", "bibliography_orphan", "citation_undefined",
+    "bibliography_sequence", "symbol_unregistered", "assumption_consistency_review",
+)
+REF_MD = re.compile(r"^#{1,6}\s*参\s*考\s*文\s*献[^\n]*$", re.M)
+REF_TEX = re.compile(r"\\section\*?\{\s*参\s*考\s*文\s*献\s*\}|\\begin\{thebibliography\}")
+APPENDIX = "<!-- cumcm:appendix -->"
+UNICODE_GREEK = dict(zip(
+    "αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΥΦΨΩ",
+    ("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi pi rho "
+     "sigma tau upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon "
+     "Phi Psi Omega").split()))
+GREEK = (
+    "alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|iota|kappa|"
+    "lambda|mu|nu|xi|pi|varpi|rho|varrho|sigma|varsigma|tau|upsilon|phi|varphi|chi|"
+    "psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega"
+)
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def finding(kind, note, **extra):
+    return dict(type=kind, severity="error" if kind == "term_alias" else "warning",
+                note=note, **extra)
+
+
+def line_number(text, position):
+    return text.count("\n", 0, position) + 1
+
+
+def paper_only(text):
+    """术语和符号只扫描摘要、正文，不扫附录与参考文献列表。"""
+    text = text.split(APPENDIX, 1)[0]
+    match = REF_MD.search(text) or REF_TEX.search(text)
+    return text[:match.start()] if match else text
+
+
+def markdown_references(text):
+    match = REF_MD.search(text)
+    if not match:
+        return text, {}
+    section = text[match.end():].split(APPENDIX, 1)[0]
+    # 遇到下一个同级或更高级标题就结束，避免把附录中的编号误当文献。
+    following = re.search(r"^#{1,%d}\s+" % len(match.group(0).split()[0]), section, re.M)
+    if following:
+        section = section[:following.start()]
+    entries = {}
+    duplicates = []
+    pattern = re.compile(r"^\s*(?:[-*+]\s*)?(?:\[(\d+)\]|(\d+)\s*[.、)])\s*(.+?)\s*$", re.M)
+    for item in pattern.finditer(section):
+        number = int(item.group(1) or item.group(2))
+        if number in entries:
+            duplicates.append(number)
+        entries[number] = item.group(3)
+    if duplicates:
+        entries["duplicates"] = sorted(set(duplicates))
+    return text[:match.start()], entries
+
+
+def tex_references(text):
+    match = REF_TEX.search(text)
+    if not match:
+        return text, {}, {}
+    tail = text[match.end():]
+    end = re.search(r"\\end\{thebibliography\}|\\section\*?\{", tail)
+    section = tail[:end.start()] if end else tail
+    entries = {}
+    keys = {}
+    explicit = []
+    pattern = re.compile(r"\\bibitem(?:\[(\d+)\])?\{([^}]+)\}")
+    for index, item in enumerate(pattern.finditer(section), 1):
+        number = int(item.group(1)) if item.group(1) else index
+        entries[number] = item.group(2)
+        keys[item.group(2)] = number
+        if item.group(1):
+            explicit.append(number)
+    return text[:match.start()], entries, {"keys": keys, "explicit": explicit}
+
+
+def numeric_citations(text):
+    cited = set()
+    pattern = re.compile(r"(?<!!)\[(\d+(?:\s*[,，;；\-–—]\s*\d+)*)\](?!\()")
+    for match in pattern.finditer(text):
+        value = match.group(1)
+        # 大数方括号通常是区间/参数数组（如 [1200, 10800]），不是文献引用。
+        # 常规参考文献编号远小于 200；越界检查聚焦 [4] 引用三条文献这类错误。
+        raw_numbers = [int(item) for item in re.findall(r"\d+", value)]
+        if raw_numbers and max(raw_numbers) > 200:
+            continue
+        for part in re.split(r"[,，;；]", value):
+            bounds = re.split(r"[\-–—]", part)
+            try:
+                numbers = [int(item.strip()) for item in bounds]
+            except ValueError:
+                continue
+            if len(numbers) == 1:
+                cited.add(numbers[0])
+            elif len(numbers) == 2 and 0 <= numbers[1] - numbers[0] <= 200:
+                cited.update(range(numbers[0], numbers[1] + 1))
+    return cited
+
+
+def reference_check(markdown, tex):
+    """正文引用与文末列表双向核对；兼容数字列表和 BibTeX 风格的 bibitem。"""
+    if markdown is not None:
+        body, entries = markdown_references(markdown)
+        duplicates = entries.pop("duplicates", [])
+        cited = numeric_citations(body)
+        numbers = set(entries)
+        findings = []
+    else:
+        body, entries, meta = tex_references(tex or "")
+        duplicates = []
+        cited_numbers = numeric_citations(body)
+        cited_keys = set()
+        for group in re.findall(r"\\(?:cite|citep|citet)(?:\[[^\]]*\])?\{([^}]+)\}", body):
+            cited_keys.update(key.strip() for key in group.split(",") if key.strip())
+        numbers = set(entries)
+        unknown_keys = sorted(cited_keys - set(meta["keys"]))
+        cited = set(cited_numbers)
+        cited.update(meta["keys"][key] for key in cited_keys if key in meta["keys"])
+        findings = []
+        if unknown_keys:
+            findings.append(finding(
+                "citation_undefined", "正文 \\cite 使用了文末不存在的键：" + ", ".join(unknown_keys),
+                citations=unknown_keys))
+    if not entries and not cited:
+        return findings
+    undefined = sorted(cited - numbers)
+    orphans = sorted(numbers - cited)
+    if undefined:
+        findings.append(finding(
+            "citation_undefined", "正文引用编号在参考文献列表中不存在或越界：" +
+            ", ".join(map(str, undefined)), citations=undefined))
+    if orphans:
+        findings.append(finding(
+            "bibliography_orphan", "文末文献未在正文实际引用，禁止凑数：" +
+            ", ".join(map(str, orphans)), references=orphans))
+    ordered = sorted(numbers)
+    if duplicates or (ordered and ordered != list(range(1, len(ordered) + 1))):
+        findings.append(finding(
+            "bibliography_sequence", "参考文献编号必须唯一并从 1 连续编号，无重号、断号。",
+            references=ordered, duplicates=duplicates))
+    return findings
+
+
+def terminology_check(text, glossary_path):
+    if glossary_path is None:
+        return []
+    data = read_json(glossary_path)
+    terms = data.get("terms") if isinstance(data, dict) else data
+    if not isinstance(terms, list):
+        raise ValueError("glossary.json must contain a terms list")
+    body = paper_only(text)
+    findings = []
+    for term in terms:
+        standard = str(term.get("standard", "")).strip()
+        aliases = term.get("forbidden_aliases", [])
+        if not standard or not isinstance(aliases, list):
+            raise ValueError("Each glossary term needs standard and forbidden_aliases")
+        for alias in aliases:
+            alias = str(alias).strip()
+            if not alias or alias == standard:
+                continue
+            lines = [line_number(body, match.start())
+                     for match in re.finditer(re.escape(alias), body)]
+            if lines:
+                findings.append(finding(
+                    "term_alias", f"第 {', '.join(map(str, lines))} 行使用禁用别名“{alias}”；"
+                    f"全篇统一为“{standard}”。", standard=standard, alias=alias, lines=lines))
+    return findings
+
+
+def math_spans(text):
+    """只取数学环境，避免把英文正文里的普通字母当成变量。"""
+    spans = []
+    patterns = (
+        r"\$\$(.*?)\$\$", r"(?<!\$)\$([^$\n]+)\$(?!\$)",
+        r"\\\((.*?)\\\)", r"\\\[(.*?)\\\]",
+        r"\\begin\{(?:equation|align|gather|multline|eqnarray)\*?\}(.*?)"
+        r"\\end\{(?:equation|align|gather|multline|eqnarray)\*?\}",
+    )
+    for pattern in patterns:
+        spans.extend(re.findall(pattern, text, re.S))
+    return spans
+
+
+def symbol_tokens(text):
+    """变量按底名归一：x_i 与 x_t 都登记为 x，希腊字母保留反斜杠名。"""
+    tokens = set(re.findall(r"\\(" + GREEK + r")(?![A-Za-z])", text))
+    tokens.update(re.findall(
+        r"(?<![\\A-Za-z])([A-Za-z])(?![A-Za-z])(?:_\{?[A-Za-z0-9,+\-]+\}?)?", text))
+    tokens.update(UNICODE_GREEK[char] for char in text if char in UNICODE_GREEK)
+    return tokens
+
+
+def registered_symbols(path):
+    text = Path(path).read_text(encoding="utf-8-sig")
+    registered = set()
+    for span in math_spans(text):
+        registered.update(symbol_tokens(span))
+    # 也兼容 symbols.md 的简写：“y 启用变量”、Unicode 希腊字母或表格中的 E[k]/buy[t]。
+    for line in text.splitlines():
+        plain = line.strip().strip("|").strip()
+        plain = re.sub(r"^\d+\s*\|\s*", "", plain)
+        first_cell = plain.split("|", 1)[0].strip()
+        registered.update(UNICODE_GREEK[char] for char in first_cell if char in UNICODE_GREEK)
+        for item in re.finditer(r"\b([A-Za-z][A-Za-z0-9]*)\[([^\]]+)\]", first_cell):
+            registered.add(item.group(1))
+            registered.update(re.findall(r"(?<![A-Za-z])[A-Za-z](?![A-Za-z])", item.group(2)))
+        match = re.match(r"([A-Za-z][A-Za-z0-9]*|\\(?:" + GREEK + r"))(?=\s|\||$|\[)", plain)
+        if match:
+            registered.add(match.group(1).lstrip("\\"))
+    return registered
+
+
+def symbol_check(text, symbols_path, minimum=3):
+    if symbols_path is None:
+        return []
+    registered = registered_symbols(symbols_path)
+    counts = {}
+    for span in math_spans(paper_only(text)):
+        for token in symbol_tokens(span):
+            counts[token] = counts.get(token, 0) + 1
+    missing = {token: count for token, count in counts.items()
+               if count >= minimum and token not in registered}
+    if not missing:
+        return []
+    ordered = dict(sorted(missing.items(), key=lambda item: (-item[1], item[0])))
+    return [finding(
+        "symbol_unregistered",
+        "以下高频数学符号未在 symbols.md 登记（按底名归并）：" +
+        "、".join(f"{name}（{count} 次）" for name, count in ordered.items()),
+        symbols=ordered)]
+
+
+def assumption_check(text, assumptions_path):
+    if assumptions_path is None:
+        return []
+    assumptions = Path(assumptions_path).read_text(encoding="utf-8-sig")
+    ids = set(re.findall(r"\bA\d+\b", assumptions))
+    ids.update(re.sub(r"[ \t]+", "", item)
+               for item in re.findall(r"假设[ \t]*\d+", assumptions))
+    ids.update("假设" + number for number in re.findall(r"^\s*(\d+)\s*[.、)]", assumptions, re.M))
+    if not ids:
+        return []
+    body = paper_only(text)
+    match = re.search(r"(?:^#{1,6}\s*[^\n]*(?:模型评价|局限)[^\n]*$|"
+                      r"\\section\*?\{[^}]*(?:模型评价|局限)[^}]*\})", body, re.M)
+    evaluation = body[match.start():] if match else ""
+    covered = {item for item in ids if item in evaluation or
+               item.replace("假设", "假设 ") in evaluation}
+    missing = sorted(ids - covered)
+    if not missing:
+        return []
+    return [finding(
+        "assumption_consistency_review",
+        "请在模型评价/局限性中核查这些假设是否被后文违背，并对应失效实验说明边界：" +
+        "、".join(missing), assumptions=missing)]
+
+
+def check(markdown=None, tex=None, glossary=None, symbols=None, assumptions=None,
+          min_symbol_count=3):
+    if markdown is None and tex is None:
+        raise ValueError("Provide markdown or tex")
+    text = markdown if markdown is not None else tex
+    findings = []
+    findings.extend(reference_check(markdown, tex))
+    findings.extend(terminology_check(text, glossary))
+    findings.extend(symbol_check(text, symbols, min_symbol_count))
+    findings.extend(assumption_check(text, assumptions))
+    return findings
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("markdown", nargs="?", type=Path)
+    parser.add_argument("--tex", type=Path)
+    parser.add_argument("--glossary", type=Path)
+    parser.add_argument("--symbols", type=Path)
+    parser.add_argument("--assumptions", type=Path)
+    parser.add_argument("--min-symbol-count", type=int, default=3)
+    parser.add_argument("--json", dest="json_path", type=Path)
+    parser.add_argument("--strict", action="store_true", help="任何提示都返回非零；默认仅术语别名报错")
+    args = parser.parse_args()
+    try:
+        markdown = args.markdown.read_text(encoding="utf-8-sig") if args.markdown else None
+        tex = args.tex.read_text(encoding="utf-8-sig") if args.tex else None
+        findings = check(markdown, tex, args.glossary, args.symbols, args.assumptions,
+                         args.min_symbol_count)
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        parser.exit(2, f"{exc}\n")
+    for item in findings:
+        print(f"[{item['severity'].upper()}] {item['type']}: {item['note']}")
+    report = {"count": len(findings),
+              "errors": sum(item["severity"] == "error" for item in findings),
+              "findings": findings}
+    if args.json_path:
+        args.json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                                  encoding="utf-8")
+    print(f"Consistency findings: {len(findings)}; errors: {report['errors']}.")
+    if report["errors"] or (args.strict and findings):
+        parser.exit(1)
+
+
+if __name__ == "__main__":
+    main()

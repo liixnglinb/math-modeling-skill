@@ -1,0 +1,18 @@
+{
+  "terms": [
+    {
+      "id": "minimum_bounding_circle",
+      "standard": "最小包围圆",
+      "english": "Minimum Bounding Circle",
+      "abbreviation": "MBC",
+      "forbidden_aliases": ["最小外接圆", "最小覆盖圆"]
+    },
+    {
+      "id": "rolling_horizon",
+      "standard": "滚动时域",
+      "english": "Rolling Horizon",
+      "abbreviation": "RH",
+      "forbidden_aliases": ["滚动窗口", "滚动规划"]
+    }
+  ]
+}

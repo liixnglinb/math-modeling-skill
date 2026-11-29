@@ -24,8 +24,8 @@ ARTIFACTS = {
     4: ("execution.md",),
     5: ("validation.md",),
     6: ("coverage.json", "coverage.md"),
-    7: ("paper.md", "claims.json"),
-    8: ("audit.json", "review.md"),
+    7: ("paper.md", "claims.json", "claim-evidence.md"),
+    8: ("audit.json", "review.md", "rebuttal.md"),
     9: ("build/paper.pdf", "build/paper-audit.json", "originality.json", "delivery.md"),
 }
 # 快跑模式：过程文档合并成一份 brief.md，四个分析阶段共用它；
@@ -37,21 +37,22 @@ EXPRESS_ARTIFACTS = {
     4: ("execution.md",),
     5: ("validation.md",),
     6: ("coverage.json", "coverage.md"),
-    7: ("paper.md", "claims.json"),
-    8: ("audit.json", "review.md"),
+    7: ("paper.md", "claims.json", "claim-evidence.md"),
+    8: ("audit.json", "review.md", "rebuttal.md"),
     9: ARTIFACTS[9],
 }
 PACES = ("strict", "express")
 CONFIRMATIONS = {
     "route": ("problem.md", "routes.md"),
     "assumptions": ("routes.md", "assumptions.md", "symbols.md", "model.md"),
-    "results": ("validation.md", "coverage.json", "paper.md", "audit.json", "review.md"),
+    "results": ("validation.md", "coverage.json", "paper.md", "audit.json", "review.md", "rebuttal.md"),
 }
 QUESTION = re.compile(r"^#{2,6}[ \t]+(Q[1-9]\d*(?:[.-]\d+)?)(?=[ \t:：]|$)", re.M)
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*$", re.M)
 IMAGE = re.compile(r"!\[[^\]\n]*\]\([ \t]*(?:<([^>\n]+)>|([^\s()<>]+))")
 FIGURE_CAPTION = re.compile(r"!\[([^\]\n]*)\]\([ \t]*(?:<([^>\n]+)>|([^\s()<>]+))")
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
+REVIEW_ISSUE = re.compile(r"\[(CRITICAL|MAJOR|MINOR)-(\d+)\]")
 
 # Hints that a figure caption states where the data came from and in what unit.
 SOURCE_HINTS = ("来源", "题给", "模拟", "实测", "计算", "绘制", "自绘", "生成", "数据", "仿真")
@@ -521,6 +522,97 @@ def validate_delivery(project):
     return {scanned}
 
 
+def validate_claim_evidence(project):
+    """阶段 7 动笔前的论证蓝图：3–4 条主张，五列都必须有实质内容。"""
+    lines = project.text("claim-evidence.md").splitlines()
+    labels = ("核心主张", "支撑证据", "对比基线", "潜在质疑", "回应")
+    for index, line in enumerate(lines):
+        if "|" not in line or not all(label in line for label in labels):
+            continue
+        if index + 1 >= len(lines) or not re.fullmatch(
+                r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*", lines[index + 1]):
+            break
+        rows = []
+        for row in lines[index + 2:]:
+            if "|" not in row:
+                break
+            cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+            if len(cells) != 5 or any(not cell or cell in ("—", "-", "待补") for cell in cells):
+                raise ValueError("claim-evidence.md 每条主张必须填齐五列，不留空或待补")
+            rows.append(cells)
+        if not 3 <= len(rows) <= 4:
+            raise ValueError("claim-evidence.md 必须恰好列出 3–4 条核心主张")
+        return rows
+    raise ValueError("claim-evidence.md 缺少五列核心主张—证据映射表")
+
+
+def rebuttal_rows(text):
+    rows = {}
+    for line in text.splitlines():
+        if "|" not in line:
+            continue
+        cells = [cell.strip().strip("`") for cell in line.strip().strip("|").split("|")]
+        if not cells:
+            continue
+        match = REVIEW_ISSUE.fullmatch(cells[0])
+        if not match:
+            continue
+        issue = match.group(0)
+        if issue in rows:
+            raise ValueError(f"rebuttal.md 中意见编号重复：{issue}")
+        rows[issue] = cells
+    return rows
+
+
+def validate_rebuttal(project):
+    """CRITICAL/MAJOR 必须逐条闭环；CRITICAL 还须有隔离二次复核记录。"""
+    review = project.text("review.md")
+    rebuttal = project.text("rebuttal.md")
+    issues = {match.group(0): match.group(1) for match in REVIEW_ISSUE.finditer(review)}
+    rows = rebuttal_rows(rebuttal)
+    unknown = sorted(set(rows) - set(issues))
+    if unknown:
+        raise ValueError("rebuttal.md 含有 review.md 中不存在的意见编号：" + ", ".join(unknown))
+    open_blocking = []
+    for issue, severity in issues.items():
+        cells = rows.get(issue)
+        if severity not in ("CRITICAL", "MAJOR"):
+            continue
+        closed = bool(cells and len(cells) >= 5 and cells[1].upper() == severity)
+        if closed:
+            conclusion, location, verification = cells[2:5]
+            if (not conclusion or not location or not verification
+                    or any(value in ("—", "-", "待补", "待复验") for value in cells[2:5])):
+                closed = False
+            elif re.search(r"待|未通过|未复验|未关闭", verification):
+                closed = False
+            elif "已采纳" in conclusion or "已修复" in conclusion or "已关闭" in conclusion:
+                closed = bool(re.search(r"通过|已复验|闭环|已关闭", verification))
+            elif "说明理由" in conclusion or "不采纳" in conclusion:
+                closed = len(location) >= 4 and len(verification) >= 4
+            else:
+                closed = False
+        if not closed:
+            open_blocking.append(issue)
+    if open_blocking:
+        raise ValueError("Unclosed review findings: " + ", ".join(sorted(open_blocking)) +
+                         "；在 rebuttal.md 填齐处理结论、改动位置和复验结果")
+    critical = sorted(issue for issue, severity in issues.items() if severity == "CRITICAL")
+    if critical:
+        status = re.search(r"^second_review_status:\s*(\S+)", rebuttal, re.M)
+        reviewer = re.search(r"^second_reviewer:\s*(\S.*)$", rebuttal, re.M)
+        scope = re.search(r"^second_review_scope:\s*(.+)$", rebuttal, re.M)
+        covered = set()
+        if scope:
+            for item in re.findall(r"\[?(?:CRITICAL|MAJOR|MINOR)-\d+\]?", scope.group(1)):
+                covered.add("[" + item.strip("[]") + "]")
+        if (not status or status.group(1) != "pass" or not reviewer
+                or not set(critical).issubset(covered)):
+            raise ValueError("Secondary isolated review required for: " + ", ".join(critical) +
+                             "；填写 second_review_status/second_reviewer/second_review_scope")
+    return issues
+
+
 def complete(project, state, args):
     stage = args.stage
     statuses = stage_statuses(project, state)
@@ -563,6 +655,7 @@ def complete(project, state, args):
         files.update(evidence)
         partial = partial or any(row["status"] != "verified" for row in rows.values())
     elif stage == 7:
+        validate_claim_evidence(project)
         bind_paper(project.file("paper.md"), project.file("claims.json"))
     elif stage == 8:
         audit = read_json(project.file("audit.json"))
@@ -574,6 +667,7 @@ def complete(project, state, args):
             raise ValueError("A completed independent review is required; see references/review.md")
         if lines[2] != f"audit_sha256: {digest(project.file('audit.json'))}":
             raise ValueError("Independent review is for a different audit revision")
+        validate_rebuttal(project)
         files.update(audit["files"])
         partial = partial or audit["status"] == "partial" or judgement[1] == "partial"
     elif stage == 9:

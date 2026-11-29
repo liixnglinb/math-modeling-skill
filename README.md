@@ -49,10 +49,12 @@ python verify_workflow.py
 ## 它凭什么可信
 
 - **数值绑定**：正文里的每个关键数字都写成 `{{claim:编号}}`，指向 `results.json` 等产物的具体字段；`paper.py` 编译时展开并核对，改一次求解结果，全文数字同步，绑不上的直接报错。
-- **独立审稿**：`review.md` 规定用隔离子 Agent 复核，最高优先级是"审题与路线有没有选偏"，而不是措辞。
+- **论证主线**：`claim-evidence.md` 在正文前锁定 3–4 条核心主张，每条必须有证据、朴素基线、潜在质疑和回应边界；验证强制覆盖基线、消融和失效临界点。
+- **独立审稿与 Rebuttal**：隔离子 Agent 按 CRITICAL/MAJOR/MINOR 编号，`rebuttal.md` 逐条登记改动与复验；未关闭的 CRITICAL/MAJOR 无法进入交付，CRITICAL 还需二次隔离复核。
 - **拼版硬校验**：A4、正文 ≤ 30 页、摘要单独一页且"关键词"不越页、页脚连续、PDF 无作者信息、体积 ≤ 20 MB，以及首页标题／"摘要"／正文的三段间距和摘要页填充率（目标 85%–92%，下限 80%，>95% 提示贴底），全部脚本化检查。
 - **提交红线**：匿名、AI 使用声明、MD5 一致、支撑材料与附件清单，见 `references/submission.md`。
 - **内容门禁**：`scripts/quality_gate.py` 把"分析要深、图表要讲"变成可拦截的检查——空话无数字（`empty_claim_words`）、连续堆公式（`formula_wall`）、图表段落不足 100 字（`figure_no_discussion`）、问题分析里出现公式（`analysis_has_formula`）。编译与 `--check` 都会顺带跑一遍。
+- **概念与引用一致性**：`consistency_check.py` 锁死 `glossary.json` 中的术语标准名，并核对孤立文献、引用断号/越界、符号登记和假设边界；术语别名会拦截交付，其余作为审稿线索。
 
 ## 写作与图表下限
 

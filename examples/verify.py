@@ -66,17 +66,20 @@ def test_layout_audit(isolated):
     (folder / "paper.md").write_text(
         "---\ntitle: \"版式探针\"\n---\n\n# 摘要\n\n"
         "**针对问题 1、**用探针检查排版，数值为 {{claim:s}}。\n\n"
-        "**关键词：**甲；乙；丙\n\n<!-- cumcm:body -->\n\n# 问题重述\n\n探针正文。\n\n"
+        "**关键词：**甲；乙；丙\n\n<!-- cumcm:body -->\n\n# 问题重述\n\n探针正文引用资料 [1]。\n\n"
         "# 符号说明\n\n| 序号 | 符号 | 含义 | 单位 |\n| --- | --- | --- | --- |\n"
         "| 1 | $\\Omega$, $R_0$ | 两个符号挤一行 | — |\n| 2 | $P$ | 功率 | kW |\n\n"
         "表 1  符号表\n\n| 指标 | 甲 | 乙 | 丙 | 丁 | 戊 |\n| --- | --- | --- | --- | --- | --- |\n"
-        "| 数值 | 1 | 2 | 3 | 4 | 5 |\n\n表 2  宽表\n\n<!-- cumcm:appendix -->\n\n# 参考文献\n",
+        "| 数值 | 1 | 2 | 3 | 4 | 5 |\n\n表 2  宽表\n\n<!-- cumcm:appendix -->\n\n# 参考文献\n\n"
+        "[1] 测试专用已引用资料。\n[2] 测试专用孤立资料。\n",
         encoding="utf-8")
     cli(SCRIPTS / "paper.py", folder / "paper.md", folder / "claims.json", "--out", folder / "build")
     audit = load(folder / "build" / "paper-audit.json")
     kinds = {warning["type"] for warning in audit["warnings"]}
     assert "symbol_row_packed" in kinds, kinds
     assert "table_many_c_columns" in kinds, kinds
+    assert "bibliography_orphan" in kinds, kinds
+    assert audit["checks"]["consistency_ok"], audit["checks"]
     assert audit["checks"]["body_starts_with_section"], audit["checks"]
     assert audit["checks"]["continuous_footer_numbers"], audit["checks"]
     tex = (folder / "build" / "paper.tex").read_text(encoding="utf-8")
@@ -97,6 +100,16 @@ def test_layout_audit(isolated):
         "".join("（%d）第 %d 条。\n\n" % (n, n) for n in range(1, 7)))
     kinds = {warning["type"] for warning in paper_mod.layout_warnings(itemized, "")}
     assert "evaluation_not_itemized" not in kinds, kinds
+    alias_folder = isolated / "alias-integration"
+    alias_folder.mkdir()
+    for name in ("paper.md", "claims.json", "results.json"):
+        shutil.copyfile(folder / name, alias_folder / name)
+    save(alias_folder / "glossary.json", {"terms": [
+        {"standard": "统一术语", "forbidden_aliases": ["探针正文"]}]})
+    alias_command = (SCRIPTS / "paper.py", alias_folder / "paper.md",
+                     alias_folder / "claims.json", "--out", alias_folder / "build")
+    cli(*alias_command, expected=1, contains="consistency_ok")
+    cli(*alias_command, "--check", expected=1, contains="[ERROR] term_alias")
     import pymupdf
     with pymupdf.open(folder / "build" / "paper.pdf") as doc:
         words = doc[1].get_text("words")
@@ -152,6 +165,70 @@ def test_quality_gate(isolated):
     cli(SCRIPTS / "quality_gate.py", source, "--json", report)
     payload = load(report)
     assert payload["count"] >= 2, payload
+
+
+def test_consistency_check(isolated):
+    """术语别名、孤立/越界文献、未登记符号和未复核假设都能被静态检查捕获。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("consistency", SCRIPTS / "consistency_check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    folder = isolated / "consistency"
+    folder.mkdir()
+    glossary = folder / "glossary.json"
+    save(glossary, {"terms": [{"standard": "最小包围圆", "forbidden_aliases": ["最小外接圆"]}]})
+    symbols = folder / "symbols.md"
+    symbols.write_text("| 符号 | 含义 |\n| --- | --- |\n| $x_i$ | 决策变量 |\n", encoding="utf-8")
+    assumptions = folder / "assumptions.md"
+    assumptions.write_text("A1 需求确定。A2 误差有界。\n", encoding="utf-8")
+    dirty = (
+        "# 摘要\n\n本文采用最小外接圆描述覆盖范围。\n\n"
+        "# 模型建立\n\n方法差异见文献 [1]，另一个来源见 [4]。"
+        "$z_i=1$，$z_i=2$，$z_i=3$。\n\n"
+        "# 模型评价与局限性\n\n仅复核 A1，没有复核另一条假设。\n\n"
+        "# 参考文献\n\n[1] 测试专用已引用资料。\n[2] 测试专用孤立资料。\n[3] 另一条孤立资料。\n"
+    )
+    findings = module.check(markdown=dirty, glossary=glossary, symbols=symbols,
+                            assumptions=assumptions)
+    kinds = {item["type"] for item in findings}
+    assert {"term_alias", "bibliography_orphan", "citation_undefined",
+            "symbol_unregistered", "assumption_consistency_review"} <= kinds, kinds
+    alias = next(item for item in findings if item["type"] == "term_alias")
+    assert alias["lines"] == [3] and alias["severity"] == "error", alias
+    orphan = next(item for item in findings if item["type"] == "bibliography_orphan")
+    assert orphan["references"] == [2, 3], orphan
+    undefined = next(item for item in findings if item["type"] == "citation_undefined")
+    assert undefined["citations"] == [4], undefined
+    source = folder / "paper.md"
+    source.write_text(dirty, encoding="utf-8")
+    report = folder / "consistency.json"
+    cli(SCRIPTS / "consistency_check.py", source, "--glossary", glossary,
+        "--symbols", symbols, "--assumptions", assumptions, "--json", report,
+        expected=1, contains="[ERROR] term_alias")
+    assert load(report)["errors"] == 1
+
+    clean = dirty.replace("最小外接圆", "最小包围圆").replace("，另一个来源见 [4]", "，补充对话见 [2-3]")
+    clean = clean.replace("仅复核 A1，没有复核另一条假设", "A1 与 A2 均在失效实验中复核")
+    clean = clean.replace("$z_i", "$x_i")
+    findings = module.check(markdown=clean, glossary=glossary, symbols=symbols,
+                            assumptions=assumptions)
+    assert not findings, findings
+    interval = "容量位于 [1200, 10800]，SOC 放宽至 [0, 12000]，方法见 [1]。\n# 参考文献\n[1] 已引用。"
+    assert not module.check(markdown=interval), "数值区间不能误判为文献编号"
+    unicode_symbols = folder / "symbols_unicode.md"
+    unicode_symbols.write_text("| η | 效率 |\n| E[k] | 储电量 |\n", encoding="utf-8")
+    assert not module.symbol_check("$\\eta=0.9$，$E_k=1$，$\\eta=0.9$，$E_k=2$，$\\eta=0.9$，$E_k=3$。",
+                                   unicode_symbols), "Unicode 希腊字母与 E[k] 应视为已登记"
+    ordered_assumptions = folder / "assumptions_ordered.md"
+    ordered_assumptions.write_text("1. 需求确定。\n2. 误差有界。\n", encoding="utf-8")
+    reminder = module.assumption_check("# 模型评价与局限性\n\n没有逐项复核。", ordered_assumptions)
+    assert reminder[0]["assumptions"] == ["假设1", "假设2"], reminder
+
+    tex = ("正文引用 \\cite{known,missing}。\n\\section*{参考文献}\n"
+           "\\begin{thebibliography}{9}\n\\bibitem{known} 已引用资料。\n"
+           "\\bibitem{orphan} 孤立资料。\n\\end{thebibliography}")
+    kinds = {item["type"] for item in module.check(tex=tex)}
+    assert {"citation_undefined", "bibliography_orphan"} <= kinds, kinds
 
 
 def test_abstract_overflow(isolated):
@@ -258,10 +335,12 @@ def main():
         test_abstract_overflow(isolated)
         test_layout_audit(isolated)
         test_quality_gate(isolated)
+        test_consistency_check(isolated)
         test_engine_fallback(isolated)
         test_package_whitelist(isolated, opt)
     print("Two papers reproduced; missing materials, infeasibility, changed numbers and overlap verified.")
-    print("Abstract overflow, layout audit, quality gate, engine fallback and AI-disclosure whitelist verified.")
+    print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
+          "engine fallback and AI-disclosure whitelist verified.")
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ def verify(root):
             checksum = sha256((root / "audit.json").read_bytes()).hexdigest()
         text("review.md", f"review_status: {verdict}\nreviewer: 模拟独立审稿人\n"
                           f"audit_sha256: {checksum}\n\n{comment}")
+        text("rebuttal.md", "# Rebuttal\n\n本轮无分级意见，无需关闭项。\n")
 
     case = EXAMPLES / "optimization"
     for name in ("network.json", "solve.py", "paper.md", "claims.json"):
@@ -53,6 +54,15 @@ def verify(root):
     text("execution.md", "运行入口 python solve.py；运行 ID 为 solve-01；SciPy HiGHS。")
     text("validation.md", "从调拨矩阵逐项复算。穷举不同开仓组合的松弛下界。")
     text("delivery.md", "模拟样稿。复跑 solve.py。语料和 AIGC 模型未接入该测试。")
+    text("claim-evidence.md", """# 核心主张—证据映射表
+
+| 核心主张 | 支撑证据 | 对比基线 | 潜在质疑 | 回应与边界 |
+| --- | --- | --- | --- | --- |
+| 全开仓成本可复算 | {{claim:baseline}} 与 solve.py | 手工全开仓方案 | 单位是否统一 | 第 1 问按箱和元复核，限本题数据 |
+| 自主选仓降低费用 | {{claim:optimal}}、{{claim:savings}} 与图 1 | 全开仓基线 | 是否满足容量 | 第 2 问逐项复核约束 |
+| 需求上升后方案仍可行 | {{claim:stress}} 与压力重跑 | 原需求方案 | 是否可外推 | 仅对题给压力情景成立 |
+""")
+    text("rebuttal.md", "# Rebuttal\n\n本轮无分级意见，无需关闭项。\n")
 
     workflow("init", "--mode", "training")
     workflow("complete", 1)
@@ -98,13 +108,31 @@ def verify(root):
     text("paper.md", broken)
     workflow("audit", expected=1, contains="Abstract claims absent from body")
     text("paper.md", paper)
+    blueprint = root / "claim-evidence.md"
+    blueprint.rename(root / "claim-evidence.missing")
+    workflow("complete", 7, expected=1, contains="claim-evidence.md")
+    (root / "claim-evidence.missing").rename(blueprint)
     workflow("complete", 7)
     workflow("audit", contains="Consistency audit: pass")
     review("changes_required", "待复核。")
     workflow("complete", 8, expected=1, contains="independent review")
     review("pass", "各问结果已核算。", checksum="0" * 64)
     workflow("complete", 8, expected=1, contains="different audit revision")
-    review("pass", "各问结果已核算。")
+    review("pass", "各问结果已核算，但曾有一项模型硬伤。[CRITICAL-1] 容量约束漏写；"
+                  "[MAJOR-1] 消融证据需要补充定位。")
+    workflow("complete", 8, expected=1, contains="Unclosed review findings")
+    workflow("complete", 9, expected=1, contains="Stage 8 must be current")
+    row = ("| [CRITICAL-1] | CRITICAL | 已采纳 | solve.py 与论文第 2 问补容量约束 | "
+           "重跑全部算例后复核通过 |\n"
+           "| [MAJOR-1] | MAJOR | 说明理由 | validation.md 已列出去模块实验，review 原定位有误 | "
+           "独立核查后原结论不变，无需再改正文 |\n")
+    table = ("# Rebuttal\n\n| 意见编号 | 严重级别 | 处理结论 | 具体改动文件与位置 | 复验结果 |\n"
+             "| --- | --- | --- | --- | --- |\n" + row)
+    text("rebuttal.md", table)
+    workflow("complete", 8, expected=1, contains="Secondary isolated review required")
+    text("rebuttal.md", table.replace(
+        "# Rebuttal\n\n", "# Rebuttal\n\nsecond_review_status: pass\n"
+        "second_reviewer: 全新上下文隔离复核子 Agent\nsecond_review_scope: CRITICAL-1\n\n"))
     workflow("complete", 8)
     workflow("confirm", "results", "--record", "模拟测试中已确认最终结果。")
     render_and_scan()
@@ -171,4 +199,5 @@ def verify(root):
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="cumcm-workflow-check-") as folder:
         verify(Path(folder))
-    print("Nine-stage delivery, stale evidence, rollback, and partial delivery verified.")
+    print("Nine-stage delivery, claim-evidence gate, Rebuttal/second-review closure, "
+          "stale evidence, rollback, and partial delivery verified.")

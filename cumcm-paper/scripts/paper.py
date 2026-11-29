@@ -22,6 +22,10 @@ try:  # 同目录脚本；被当包导入时也不至于中断
     import quality_gate
 except ImportError:  # pragma: no cover
     quality_gate = None
+try:
+    import consistency_check
+except ImportError:  # pragma: no cover
+    consistency_check = None
 
 
 CLAIM = re.compile(r"\{\{claim:([a-zA-Z0-9_.-]+)\}\}")
@@ -376,6 +380,25 @@ def project_dependencies(recorder, project, temporary):
     return {path.relative_to(project).as_posix(): digest(path) for path in sorted(files)}
 
 
+def consistency_inputs(source):
+    """项目级静态检查输入；不存在就跳过，老项目无需补建 glossary。"""
+    result = {}
+    for name in ("glossary.json", "symbols.md", "assumptions.md"):
+        path = source.parent / name
+        if path.is_file():
+            result[name] = path
+    return result
+
+
+def consistency_findings(raw, mode, tex_text, inputs):
+    if consistency_check is None:
+        return []
+    return consistency_check.check(
+        raw if mode == "md" else None, tex_text,
+        glossary=inputs.get("glossary.json"), symbols=inputs.get("symbols.md"),
+        assumptions=inputs.get("assumptions.md"))
+
+
 # ---------------------------------------------------------------- 编译主流程
 
 def annotate_tex(tex_text):
@@ -516,8 +539,10 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
     report = out / "paper-audit.json"
     if source.resolve() in files.values():
         raise ValueError("Use an output directory separate from the paper source")
+    inputs = consistency_inputs(source)
     snapshot = {"claims": bindings, "source_sha256": digest(source),
-                "input_format": mode, "engine": engine, "pdf_backend": toolchain["pdf_backend"]}
+                "input_format": mode, "engine": engine, "pdf_backend": toolchain["pdf_backend"],
+                "consistency_inputs": {name: digest(path) for name, path in inputs.items()}}
     if check:
         previous = read_json(report)
         changed = [key for key, value in snapshot.items() if previous.get(key) != value]
@@ -528,14 +553,22 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
                 changed.append(name)
         if changed:
             raise ValueError("Paper changed; recompile and review: " + ", ".join(changed))
+        warnings = list(previous.get("warnings", []))
         if quality_gate is not None:
             # --check 也跑一遍内容门禁：只提示，不改缓存报告；同类旧告警先剔掉再补新的。
             gate = quality_gate.check(raw if mode == "md" else None,
                                       files["paper.tex"].read_text(encoding="utf-8"))
-            kept = [item for item in previous.get("warnings", [])
-                    if item.get("type") not in quality_gate.GATE_TYPES]
-            previous = dict(previous, warnings=kept + gate)
-        return previous
+            warnings = [item for item in warnings if item.get("type") not in quality_gate.GATE_TYPES]
+            warnings.extend(gate)
+        if consistency_check is not None:
+            static = consistency_findings(raw, mode,
+                                          files["paper.tex"].read_text(encoding="utf-8"), inputs)
+            warnings = [item for item in warnings if item.get("type") not in consistency_check.CHECK_TYPES]
+            warnings.extend(static)
+            checks = dict(previous.get("checks", {}),
+                          consistency_ok=not any(item.get("severity") == "error" for item in static))
+            previous = dict(previous, checks=checks)
+        return dict(previous, warnings=warnings)
 
     raw_abstract = raw.split(BODY)[0]
     annotated = expanded.replace(BODY, r"\clearpage\label{cumcm-body}")
@@ -572,6 +605,9 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
         warnings.extend(quality_gate.check(
             raw if mode == "md" else None,
             files["paper.tex"].read_text(encoding="utf-8")))
+    if consistency_check is not None:
+        warnings.extend(consistency_findings(
+            raw, mode, files["paper.tex"].read_text(encoding="utf-8"), inputs))
     if structure["cover_fill"] is not None and structure["cover_fill"] > 0.95:
         warnings.append({"type": "abstract_fill_tight", "fill": structure["cover_fill"],
                          "note": "摘要排到 95% 以上，贴底排版：再多两三行就会把关键词顶到第二页，"
@@ -580,7 +616,10 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
         warnings.append({"type": "abstract_short_demo", "fill": structure["cover_fill"],
                          "note": "当前是 8 页以内的短稿，摘要未占满首页仅作提示；"
                                  "正式论文要把摘要补到首页 80% 以上。"})
-    audit = dict(snapshot, **structure, warnings=warnings, dependencies=dependencies,
+    checks = dict(structure["checks"],
+                  consistency_ok=not any(item.get("severity") == "error" for item in warnings))
+    audit = dict(snapshot, **{key: value for key, value in structure.items() if key != "checks"},
+                 checks=checks, warnings=warnings, dependencies=dependencies,
                  files={name: digest(path) for name, path in files.items()})
     report.write_text(json.dumps(audit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return audit
@@ -606,7 +645,8 @@ def main():
     print(f"Pages: {result['pages']}. Bound values: {len(result['claims'])}. "
           f"Engine: {result.get('engine')}, PDF: {result.get('pdf_backend')}.")
     for warning in result.get("warnings", []):
-        print(f"[WARN] {warning['type']}: {warning['note']}")
+        level = "ERROR" if warning.get("severity") == "error" else "WARN"
+        print(f"[{level}] {warning['type']}: {warning['note']}")
     if failures:
         parser.exit(1, "Review required: " + ", ".join(failures) + "\n")
 

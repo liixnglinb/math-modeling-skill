@@ -41,6 +41,8 @@ python scripts/paper.py 项目/paper.md 项目/claims.json --out 项目/build --
 
 同目录可提供 `claims.json` 和结果文件给审稿。`paper.py --check` 仅核对已生成且保留原绑定记录的论文，发现绑定数字、源稿或排版文件变化即要求复查。**手写数字、文献、公式和结论的实质正确性不由绑定保证，需要独立审稿复核**（见 [审稿](review.md)）；审计报告里的 `warnings` 会列出图表缺单位/来源、摘要手写数字、宽表多 `c` 列、符号表一行多符号、`\noindent` 误用、模型评价写成散文（`evaluation_not_itemized`）等待核对线索。
 
+源稿同目录的 `glossary.json`、`symbols.md`、`assumptions.md` 会进入版本指纹。`scripts/consistency_check.py` 自动执行：术语禁用别名定位行号（`term_alias`，error，令 `consistency_ok=false`）、文末孤立文献与正文越界/断号（warning）、高频符号未登记（warning）、关键假设未在评价/局限性中复核（warning）。文献真实性及“引用句到底借鉴了什么”仍需人工/独立审稿核实，静态编号匹配不能替代文献对话。
+
 结构报告记录 PDF 页数、A4、文件体积、摘要与正文位置、已绑定数字，以及版式硬检查：首页无页码且正文从 1 起连号、关键词留在第 1 页、**第 2 页必须从“一、问题重述”开始**、标题三段间距（题目→摘要 14pt、摘要→正文 10pt）、摘要填充率。编译时还会跑一次正文内容门禁（`scripts/quality_gate.py`）：空话无数（`empty_claim_words`）、连续堆公式（`formula_wall`）、图表段落不足 100 字（`figure_no_discussion`）、问题分析里出现公式（`analysis_has_formula`）——四条都只提示、不判失败，但要逐条回修后再定稿。另目检字形、公式、图表、页脚、可读性和正文/附录匿名。排版时逐问回答赛题，保证数字口径和单位明确；**图表按 [图表指引](figures.md) 制作用 matplotlib/Graphviz 出矢量图、带单位与来源、真实数据驱动**；参考文献遵守 [行文指引](writing.md) 的中文占比与真实性要求。说明基线、检验和适用边界。最后根据验证结果写摘要。
 
 `assets/layout.tex` 已统一处理：全篇首行缩进两字符（含标题后首段）、标题层级字号、图表题居中加粗且表题在上、`longtable` 表格小一号、参考文献正文小一号。**逐页目检的实用做法**：用 pymupdf 把每页按 100 dpi 渲染成 PNG 再逐张看，重点查第 1 页摘要版式、每章首页首段缩进、表格页是否被拆断、图是否被挤到下一页、参考文献是否只剩两三行的孤儿页。只在阅读器里翻页很容易漏掉这些。
