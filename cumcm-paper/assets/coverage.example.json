@@ -1,0 +1,19 @@
+{
+  "questions": [
+    {
+      "id": "Q1",
+      "status": "verified",
+      "answer": "满足容量时使用两仓，原因见成本分项与可行性检验。",
+      "limitation": "",
+      "method": "code",
+      "model": "model.md#Q1",
+      "code": ["src/solve.py"],
+      "runs": ["solve-01"],
+      "evidence": ["results/metrics.json", "figures/cost.pdf"],
+      "validation": "validation.md#Q1",
+      "section": "问题一　仓库选择",
+      "claims": ["cost"],
+      "abstract_claims": ["cost"]
+    }
+  ]
+}

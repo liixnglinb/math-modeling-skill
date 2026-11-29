@@ -1,0 +1,655 @@
+"""Track a modeling project, record real runs, and audit its paper evidence."""
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile
+from urllib.parse import unquote
+
+sys.dont_write_bytecode = True
+from paper import APPENDIX, BODY, CLAIM, bind_paper, compile_paper, digest, read_json
+
+
+ARTIFACTS = {
+    1: ("problem.md",),
+    2: ("data.md",),
+    3: ("routes.md", "assumptions.md", "symbols.md", "model.md"),
+    4: ("execution.md",),
+    5: ("validation.md",),
+    6: ("coverage.json", "coverage.md"),
+    7: ("paper.md", "claims.json"),
+    8: ("audit.json", "review.md"),
+    9: ("build/paper.pdf", "build/paper-audit.json", "originality.json", "delivery.md"),
+}
+CONFIRMATIONS = {
+    "route": ("problem.md", "routes.md"),
+    "assumptions": ("routes.md", "assumptions.md", "symbols.md", "model.md"),
+    "results": ("validation.md", "coverage.json", "paper.md", "audit.json", "review.md"),
+}
+QUESTION = re.compile(r"^#{2,6}[ \t]+(Q[1-9]\d*(?:[.-]\d+)?)(?=[ \t:：]|$)", re.M)
+HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*$", re.M)
+IMAGE = re.compile(r"!\[[^\]\n]*\]\([ \t]*(?:<([^>\n]+)>|([^\s()<>]+))")
+FIGURE_CAPTION = re.compile(r"!\[([^\]\n]*)\]\([ \t]*(?:<([^>\n]+)>|([^\s()<>]+))")
+RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
+
+# Hints that a figure caption states where the data came from and in what unit.
+SOURCE_HINTS = ("来源", "题给", "模拟", "实测", "计算", "绘制", "自绘", "生成", "数据", "仿真")
+UNIT_HINTS = ("单位", "纵轴", "横轴", "（", "(", "%", "箱", "元", "个", "天", "周", "年", "kg", "km")
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def write_text(path, content):
+    with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8",
+                            prefix=f".{path.name}.", delete=False) as handle:
+        temporary = Path(handle.name)
+        handle.write(content)
+    try:
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def write_json(path, value):
+    write_text(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+
+
+def required_text(value, label):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} is required")
+    return value
+
+
+def text_list(value, label):
+    if not isinstance(value, list):
+        raise ValueError(f"{label} must be a list")
+    for item in value:
+        required_text(item, label)
+    if len(set(value)) != len(value):
+        raise ValueError(f"{label} has duplicate values")
+    return value
+
+
+class Project:
+    def __init__(self, root):
+        self.root = root.resolve()
+        self.state_file = self.root / "workflow-state.json"
+
+    def path(self, name):
+        path = (self.root / name).resolve()
+        if path == self.root or not path.is_relative_to(self.root):
+            raise ValueError(f"Path points outside the project: {name}")
+        return path
+
+    def relative(self, name):
+        return self.path(name).relative_to(self.root).as_posix()
+
+    def file(self, name):
+        path = self.path(name)
+        if not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f"Missing or empty artifact: {name}")
+        return path
+
+    def text(self, name):
+        return self.file(name).read_text(encoding="utf-8-sig")
+
+    def snapshot(self, names):
+        return {self.relative(name): digest(self.file(name)) for name in sorted(set(names))}
+
+    def unchanged(self, snapshot):
+        try:
+            return snapshot == self.snapshot(snapshot)
+        except (OSError, ValueError):
+            return False
+
+    @contextmanager
+    def lock(self):
+        path = self.path(".cumcm-workflow.lock")
+        try:
+            handle = path.open("x", encoding="utf-8")
+        except FileExistsError as exc:
+            raise ValueError("Another command is using this project; see .cumcm-workflow.lock") from exc
+        try:
+            with handle:
+                handle.write(f"{os.getpid()}\n")
+            yield
+        finally:
+            path.unlink()
+
+    def question_ids(self):
+        ids = QUESTION.findall(self.text("problem.md"))
+        if not ids or len(set(ids)) != len(ids):
+            raise ValueError("problem.md needs unique Q1, Q2, ... Markdown headings")
+        return ids
+
+    def run_record(self, run_id):
+        if not RUN_ID.fullmatch(run_id):
+            raise ValueError(f"Invalid run ID: {run_id}")
+        name = f"logs/{run_id}.json"
+        record = read_json(self.file(name))
+        if record["status"] != "ok":
+            raise ValueError(f"Run cannot support results: {run_id}")
+        for files in (record["inputs"], record["outputs"]):
+            if not self.unchanged(files):
+                raise ValueError(f"Run evidence changed: {run_id}")
+        return name, record
+
+
+def archive_outputs(project, names, run_id, category):
+    archived = {}
+    for name in names:
+        source = project.path(name)
+        if source.is_file():
+            destination = project.path(f"logs/{run_id}-artifacts/{category}/{name}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.replace(destination)
+            archived[name] = destination.relative_to(project.root).as_posix()
+    return archived
+
+
+def run_solver(project, args):
+    if not RUN_ID.fullmatch(args.id):
+        raise ValueError("Use a simple local run ID, such as solve-01")
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        raise ValueError("Provide a solver command after --")
+    log_name = f"logs/{args.id}.log"
+    manifest = project.path(f"logs/{args.id}.json")
+    log = project.path(log_name)
+    if manifest.exists() or log.exists():
+        raise ValueError(f"Run ID already in use: {args.id}")
+
+    inputs = project.snapshot(args.input)
+    outputs = {project.relative(name) for name in args.output}
+    if (inputs.keys() & outputs or {"workflow-state.json", ".cumcm-workflow.lock"} & outputs
+            or any(name.startswith("logs/") for name in outputs)):
+        raise ValueError("Solver inputs, outputs and run records must be separate files")
+    for name in outputs:
+        if project.path(name).exists() and not project.path(name).is_file():
+            raise ValueError(f"Declared output is not a file: {name}")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    launched = False
+    with log.open("xb") as stream:
+        try:
+            archive_outputs(project, sorted(outputs), args.id, "before")
+            launched = True
+            exit_code = subprocess.run(command, cwd=project.root, stdout=stream,
+                                       stderr=subprocess.STDOUT, check=False).returncode
+        except (OSError, KeyboardInterrupt) as exc:
+            stream.write(str(exc).encode("utf-8", errors="replace"))
+            exit_code = -1
+
+    before_folder = project.path(f"logs/{args.id}-artifacts/before")
+    archived = {name: (before_folder / name).relative_to(project.root).as_posix()
+                for name in outputs if (before_folder / name).is_file()}
+    missing = sorted(name for name in outputs
+                     if not project.path(name).is_file() or not project.path(name).stat().st_size)
+    inputs_changed = not project.unchanged(inputs)
+    ok = not exit_code and not missing and not inputs_changed
+    failed_outputs = {}
+    if ok:
+        produced = project.snapshot(outputs)
+    else:
+        produced = {}
+        if launched:
+            failed_outputs = archive_outputs(project, sorted(outputs), args.id, "failed")
+        for name, source in archived.items():
+            if not project.path(name).exists():
+                project.path(source).replace(project.path(name))
+    write_json(manifest, {
+        "id": args.id, "time": timestamp(), "command": command, "exit_code": exit_code,
+        "status": "ok" if ok else "failed", "log": log_name,
+        "inputs": inputs, "outputs": produced, "missing_outputs": missing,
+        "previous_outputs": {name: source for name, source in archived.items()
+                             if project.path(source).is_file()},
+        "failed_outputs": failed_outputs,
+        "inputs_changed": inputs_changed,
+    })
+    if not ok:
+        raise ValueError(f"Run did not verify its outputs. See {manifest.relative_to(project.root)}")
+    print(f"Recorded run {args.id} ({len(produced)} outputs).")
+
+
+def question_coverage(project):
+    ids = project.question_ids()
+    declared = read_json(project.file("coverage.json"))["questions"]
+    rows = {}
+    files = {"problem.md", "coverage.json"}
+    markdown = ["# 逐问覆盖", ""]
+    if not isinstance(declared, list):
+        raise ValueError("coverage.json questions must be a list")
+    for row in declared:
+        qid = row["id"]
+        if qid in rows or qid not in ids:
+            raise ValueError(f"Unknown or duplicate question in coverage.json: {qid}")
+        rows[qid] = row
+    if missing := [qid for qid in ids if qid not in rows]:
+        raise ValueError("Coverage missing questions: " + ", ".join(missing))
+
+    for qid in ids:
+        row = rows[qid]
+        status = row["status"]
+        if status not in ("verified", "limited", "unanswered"):
+            raise ValueError(f"{qid} has unknown coverage status: {status}")
+        limitation = row.get("limitation", "")
+        if status != "verified":
+            required_text(limitation, f"{qid} limitation")
+        answer = row.get("answer", "")
+        if status != "unanswered":
+            required_text(answer, f"{qid} answer")
+        section = required_text(row.get("section"), f"{qid} paper section")
+        claims = text_list(row.get("claims", []), f"{qid} claims")
+        abstract = text_list(row.get("abstract_claims", []), f"{qid} abstract claims")
+        if set(abstract) - set(claims) or (status == "unanswered" and claims):
+            raise ValueError(f"{qid} abstract claims must belong to an answered part of the question")
+
+        tracked = set()
+        outputs = set()
+        evidence = text_list(row.get("evidence", []), f"{qid} evidence")
+        code = text_list(row.get("code", []), f"{qid} code")
+        runs = text_list(row.get("runs", []), f"{qid} runs")
+        for run_id in runs:
+            manifest, record = project.run_record(run_id)
+            files.update([manifest, *record["inputs"], *record["outputs"]])
+            tracked.update(record["inputs"])
+            outputs.update(record["outputs"])
+        evidence_paths = {project.relative(name) for name in evidence}
+        if status == "verified" or claims:
+            if not evidence:
+                raise ValueError(f"{qid} needs evidence")
+            if row.get("method") == "code":
+                if not code or not runs or {project.relative(name) for name in code} - tracked:
+                    raise ValueError(f"{qid} code must be listed in a successful run's inputs")
+                if evidence_paths - outputs:
+                    raise ValueError(f"{qid} evidence must be produced by its recorded runs")
+            elif row.get("method") != "derivation" or code or runs:
+                raise ValueError(f"{qid} needs a code run or a documented derivation")
+            elif not any(Path(name).suffix.lower() in {".md", ".tex", ".txt", ".pdf"}
+                         for name in evidence_paths):
+                raise ValueError(f"{qid} needs a written derivation in its evidence")
+            for field in ("model", "validation"):
+                required_text(row.get(field), f"{qid} {field}")
+        files.update(evidence + code)
+        for field in ("model", "validation"):
+            if row.get(field):
+                files.add(row[field].split("#", 1)[0])
+        labels = {"verified": "已验证", "limited": "受限", "unanswered": "未答"}
+        markdown.extend([
+            f"## {qid} · {labels[status]}", "",
+            f"- 回答　{answer or '待补充'}", f"- 论文章节　{section}",
+        ])
+        if limitation:
+            markdown.append(f"- 限制　{limitation}")
+        for label, value in (
+            ("模型", row.get("model")), ("运行", "、".join(runs)),
+            ("代码", "、".join(code)), ("证据", "、".join(evidence)),
+            ("验证", row.get("validation")), ("数字绑定", "、".join(claims)),
+        ):
+            if value:
+                markdown.append(f"- {label}　{value}")
+        markdown.append("")
+
+    return rows, project.snapshot(files), "\n".join(markdown) + "\n"
+
+
+def paper_section(heading, body_text):
+    headings = list(HEADING.finditer(body_text))
+    matches = [pos for pos, item in enumerate(headings) if item[2].strip() == heading]
+    if len(matches) != 1:
+        raise ValueError(f"Missing or ambiguous paper section: {heading}")
+    pos = matches[0]
+    start = headings[pos]
+    after = next((item.start() for item in headings[pos + 1:] if len(item[1]) <= len(start[1])),
+                 len(body_text))
+    return body_text[start.end():after]
+
+
+def paper_warnings(text, abstract):
+    """Non-blocking review leads beyond numeric bindings.
+
+    These never fail the audit; they surface the things automatic checks can
+    only flag for the independent reviewer (figure provenance/units and numbers
+    written by hand instead of bound to a result)."""
+    warnings = []
+    for caption, angle, plain in FIGURE_CAPTION.findall(text):
+        target = unquote(angle or plain)
+        if re.match(r"^[A-Za-z]+:|^//", target):
+            continue
+        caption = caption.strip()
+        if not caption:
+            warnings.append({"type": "figure_caption_empty", "figure": target,
+                             "note": "图注为空，应说明图的对象、单位与来源。"})
+            continue
+        if not any(hint in caption for hint in SOURCE_HINTS):
+            warnings.append({"type": "figure_source_missing", "figure": target, "caption": caption,
+                             "note": "图注未见来源线索（题给/模拟/实测/计算等），请审稿核对。"})
+        if not any(hint in caption for hint in UNIT_HINTS):
+            warnings.append({"type": "figure_unit_missing", "figure": target, "caption": caption,
+                             "note": "图注未见单位线索，请审稿核对坐标轴与数值单位。"})
+    # Numbers typed by hand in the abstract bypass claim binding; list for review.
+    stripped = re.sub(r"\A---[ \t]*\n.*?\n---[ \t]*(?:\n|$)", "", abstract, flags=re.S)
+    stripped = CLAIM.sub("", stripped)
+    for match in re.finditer(r"\d+(?:\.\d+)?\s*%?", stripped):
+        context = stripped[max(0, match.start() - 12):match.end() + 12].replace("\n", " ")
+        warnings.append({"type": "abstract_handwritten_number", "value": match.group().strip(),
+                         "context": context.strip(),
+                         "note": "摘要中的手写数字，若为关键结果应改用 {{claim}} 绑定。"})
+    # Abstract-specific review leads: no formulas, adequate length, no thousands separators.
+    body_of_abstract = re.sub(r"\A---[ \t]*\n.*?\n---[ \t]*(?:\n|$)", "", abstract, flags=re.S)
+    if re.search(r"\$[^$]+\$|\$\$", body_of_abstract):
+        warnings.append({"type": "abstract_has_formula",
+                         "note": "摘要里出现公式；摘要应只给问题、模型、算法和具体结果，不放公式。"})
+    han = len(re.findall(r"[㐀-鿿]", body_of_abstract))
+    if han < 400:
+        warnings.append({"type": "abstract_too_short", "chinese_chars": han,
+                         "note": f"摘要正文约 {han} 字，偏短；单倍行距下应至少占摘要页 3/4。"})
+    thousands = re.findall(r"\d{1,3}(?:,\d{3})+", text)
+    if thousands:
+        warnings.append({"type": "thousands_separator", "examples": thousands[:5],
+                         "note": f"发现 {len(thousands)} 处千分位逗号（如 1,000）；中文习惯不写千分位逗号。"})
+    # Equations numbered but never referenced is a common AI/spec flaw.
+    eq_labels = len(re.findall(r"\\label\{eq:", text))
+    if eq_labels and not re.search(r"\\(?:eq)?ref\{eq:", text):
+        warnings.append({"type": "equation_numbers_unreferenced",
+                         "note": f"有 {eq_labels} 个公式编号（\\label{{eq:}}）但正文未引用；只在后文引用时才编号。"})
+    # At least half of the references should be Chinese-language sources.
+    ref = re.search(r"^#{1,6}\s*参\s*考\s*文\s*献[^\n]*$", text, re.M)
+    if ref:
+        section = text[ref.end():].split(APPENDIX)[0]
+        entries = re.findall(r"^\s*(?:\[\d+\]|\d+\s*[.、)]|[-*+])\s+(.+?)\s*$", section, re.M)
+        if entries:
+            chinese = sum(1 for e in entries if len(re.findall(r"[㐀-鿿]", e)) >= 4)
+            if chinese * 2 < len(entries):
+                warnings.append({"type": "references_mostly_non_chinese",
+                                 "chinese": chinese, "total": len(entries),
+                                 "note": f"参考文献中文仅 {chinese}/{len(entries)}，不足一半；"
+                                         "国赛论文中文文献应不少于一半。"})
+    return warnings
+
+
+def audit_paper(project):
+    rows, inputs, _ = question_coverage(project)
+    source = project.file("paper.md")
+    manifest = project.file("claims.json")
+    _, bindings = bind_paper(source, manifest)
+    text = project.text("paper.md")
+    abstract, body_text = text.split(BODY, 1)
+    body_text = body_text.split(APPENDIX, 1)[0]
+    in_abstract = set(CLAIM.findall(abstract))
+    in_body = set(CLAIM.findall(body_text))
+    if unsupported := in_abstract - in_body:
+        raise ValueError("Abstract claims absent from body: " + ", ".join(sorted(unsupported)))
+
+    claim_owner = {}
+    for qid, row in rows.items():
+        section = paper_section(row["section"], body_text)
+        if not section.strip():
+            raise ValueError(f"{qid} has an empty paper section")
+        for claim in row.get("claims", []):
+            if claim in claim_owner:
+                raise ValueError(f"Claim has more than one owner: {claim}")
+            if claim not in CLAIM.findall(section):
+                raise ValueError(f"{qid} claim absent from its section: {claim}")
+            claim_owner[claim] = qid
+        if missing := set(row.get("abstract_claims", [])) - in_abstract:
+            raise ValueError(f"{qid} expected claims absent from abstract: {', '.join(sorted(missing))}")
+
+    figures = sorted({project.relative(unquote(angle or plain))
+                      for angle, plain in IMAGE.findall(text)
+                      if not re.match(r"^[A-Za-z]+:|^//", angle or plain)})
+    paths = {"paper.md", "claims.json", *figures}
+    paths.update(name for stage in (2, 3, 4, 5) for name in ARTIFACTS[stage]
+                 if project.path(name).is_file())
+    state = read_json(project.state_file) if project.state_file.is_file() else {"stages": {}}
+    paths.update(state["stages"].get("7", {}).get("files", {}))
+    for name, binding in bindings.items():
+        qid = claim_owner.get(name)
+        declared = binding["question"]
+        if qid not in (declared, f"Q{declared}"):
+            raise ValueError(f"Claim {name} is unassigned or assigned to the wrong question")
+        result = project.relative(binding["file"])
+        evidence = {project.relative(path) for path in rows[qid]["evidence"]}
+        if result not in evidence:
+            raise ValueError(f"Claim result for {qid} is missing from its evidence: {result}")
+        paths.add(result)
+    limited = [qid for qid, row in rows.items() if row["status"] != "verified"]
+    return {
+        "status": "partial" if limited else "pass",
+        "questions": {qid: row["status"] for qid, row in rows.items()},
+        "limited_questions": limited,
+        "abstract_claims": sorted(in_abstract), "checked_claims": sorted(bindings),
+        "figures": figures, "draft_revision": stage_revision(state, 7),
+        "warnings": paper_warnings(text, abstract),
+        "files": inputs | project.snapshot(paths),
+    }
+
+
+def checkpoints_current(project, state, name):
+    recorded = state["confirmations"].get(name)
+    if recorded is None or not project.unchanged(recorded["files"]):
+        return False
+    if name == "results":
+        return (stage_statuses(project, state)[8] in ("complete", "partial")
+                and recorded.get("review_revision") == stage_revision(state, 8))
+    return True
+
+
+def stage_revision(state, stage):
+    return state["stages"].get(str(stage), {}).get("revision")
+
+
+def stage_statuses(project, state):
+    statuses = {}
+    for stage in ARTIFACTS:
+        record = state["stages"].get(str(stage))
+        if record is None:
+            statuses[stage] = "pending"
+        elif (record.get("invalidated") or record.get("prior") != stage_revision(state, stage - 1)
+              or not project.unchanged(record["files"])
+              or statuses.get(stage - 1) in ("stale", "pending")):
+            statuses[stage] = "stale"
+        elif statuses.get(stage - 1) == "partial":
+            statuses[stage] = "partial"
+        else:
+            statuses[stage] = record["status"]
+    return statuses
+
+
+def confirm(project, state, args):
+    if args.checkpoint == "assumptions" and not checkpoints_current(project, state, "route"):
+        raise ValueError("Record the current route confirmation first")
+    if args.checkpoint == "results" and stage_statuses(project, state)[8] not in ("complete", "partial"):
+        raise ValueError("Complete the independent review before confirming final results")
+    state["confirmations"][args.checkpoint] = {
+        "time": timestamp(), "record": required_text(args.record, "Confirmation record"),
+        "files": project.snapshot(CONFIRMATIONS[args.checkpoint]),
+    }
+    if args.checkpoint == "results":
+        state["confirmations"]["results"]["review_revision"] = stage_revision(state, 8)
+    print(f"Recorded confirmation: {args.checkpoint}")
+
+
+def validate_delivery(project):
+    pdf_audit = compile_paper(project.file("paper.md"), project.file("claims.json"),
+                              project.path("build"), check=True)
+    if not all(pdf_audit["checks"].values()):
+        raise ValueError("The compiled paper has unresolved format checks")
+    audit = read_json(project.file("audit.json"))
+    if set(audit.get("figures", [])) - set(pdf_audit.get("dependencies", {})):
+        raise ValueError("Recompile the paper with its current referenced figures")
+    report = read_json(project.file("originality.json"))
+    scanned = project.relative(report["paper"])
+    if scanned not in ("build/paper.md", "build/paper.pdf"):
+        raise ValueError("Scan the rendered Markdown or PDF for final originality review")
+    if report.get("paper_sha256") != digest(project.file(scanned)):
+        raise ValueError("Originality report is for a different paper revision")
+    if report.get("aigc", {}).get("status") == "failed":
+        raise ValueError("Retry AIGC or record the unavailable model and scan with local similarity only")
+    return {scanned}
+
+
+def complete(project, state, args):
+    stage = args.stage
+    statuses = stage_statuses(project, state)
+    if stage > 1 and statuses[stage - 1] not in ("complete", "partial"):
+        raise ValueError(f"Stage {stage - 1} must be current before stage {stage}")
+    if (args.run or args.derivation_only) and stage != 4:
+        raise ValueError("--run and --derivation-only are options for stage 4")
+    if args.partial and stage < 4:
+        raise ValueError("Record incomplete results from stage 4 onward")
+    partial = args.partial or statuses.get(stage - 1) == "partial"
+    if args.partial:
+        required_text(args.note, "Partial completion reason (--note)")
+    files = set(ARTIFACTS[stage]) | set(args.watch)
+
+    if stage == 1:
+        project.question_ids()
+    elif stage in (3, 9):
+        gates = ("route", "assumptions") if stage == 3 else ("results",)
+        for gate in gates:
+            if not checkpoints_current(project, state, gate):
+                raise ValueError(f"Missing or outdated human confirmation: {gate}")
+            files.update(CONFIRMATIONS[gate])
+
+    if stage == 4:
+        if args.derivation_only and args.run:
+            raise ValueError("Select solver runs or a derivation-only workflow")
+        if not (args.run or args.derivation_only or args.partial):
+            raise ValueError("Provide a successful run, a derivation, or an explicit partial status")
+        for run_id in args.run:
+            manifest, run = project.run_record(run_id)
+            files.update([manifest, *run["inputs"], *run["outputs"]])
+    elif stage == 6:
+        rows, evidence, markdown = question_coverage(project)
+        write_text(project.path("coverage.md"), markdown)
+        files.update(evidence)
+        partial = partial or any(row["status"] != "verified" for row in rows.values())
+    elif stage == 7:
+        bind_paper(project.file("paper.md"), project.file("claims.json"))
+    elif stage == 8:
+        audit = read_json(project.file("audit.json"))
+        if audit != audit_paper(project):
+            raise ValueError("Re-run the consistency audit on the current artifacts")
+        lines = project.text("review.md").splitlines()
+        judgement = re.fullmatch(r"review_status: (pass|partial)", lines[0].strip()) if lines else None
+        if not judgement or len(lines) < 3 or not re.fullmatch(r"reviewer: \S.*", lines[1]):
+            raise ValueError("A completed independent review is required; see references/review.md")
+        if lines[2] != f"audit_sha256: {digest(project.file('audit.json'))}":
+            raise ValueError("Independent review is for a different audit revision")
+        files.update(audit["files"])
+        partial = partial or audit["status"] == "partial" or judgement[1] == "partial"
+    elif stage == 9:
+        files.update(validate_delivery(project))
+
+    status = "partial" if partial else "complete"
+    record = {
+        "status": status, "files": project.snapshot(files),
+        "prior": stage_revision(state, stage - 1),
+    }
+    revision = sha256(json.dumps(record, sort_keys=True).encode("utf-8")).hexdigest()
+    state["stages"][str(stage)] = dict(record, revision=revision, time=timestamp(), note=args.note)
+    print(f"Stage {stage}: {status}.")
+
+
+def rollback(state, args):
+    reason = required_text(args.reason, "Rollback reason")
+    for stage, record in state["stages"].items():
+        if int(stage) >= args.stage:
+            record["invalidated"] = True
+    if args.stage <= 3:
+        state["confirmations"].pop("assumptions", None)
+    state["confirmations"].pop("results", None)
+    state["rollbacks"].append({"stage": args.stage, "reason": reason, "time": timestamp()})
+    print(f"Stage {args.stage} and later stages require re-evaluation.")
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    commands = parser.add_subparsers(dest="action", required=True)
+    init = commands.add_parser("init")
+    init.add_argument("--mode", choices=("training", "contest"), required=True)
+    for action in ("status", "coverage", "audit"):
+        commands.add_parser(action)
+    execute = commands.add_parser("run")
+    execute.add_argument("--id", required=True)
+    execute.add_argument("--input", action="append", required=True)
+    execute.add_argument("--output", action="append", required=True)
+    execute.add_argument("command", nargs=argparse.REMAINDER)
+    mark = commands.add_parser("complete")
+    mark.add_argument("stage", choices=ARTIFACTS, type=int)
+    mark.add_argument("--watch", action="append", default=[])
+    mark.add_argument("--run", action="append", default=[])
+    mark.add_argument("--derivation-only", action="store_true")
+    mark.add_argument("--partial", action="store_true")
+    mark.add_argument("--note", default="")
+    back = commands.add_parser("rollback")
+    back.add_argument("stage", choices=ARTIFACTS, type=int)
+    back.add_argument("--reason", required=True)
+    approve = commands.add_parser("confirm")
+    approve.add_argument("checkpoint", choices=CONFIRMATIONS)
+    approve.add_argument("--record", required=True)
+    return parser
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+    project = Project(args.root)
+    try:
+        if args.action == "status":
+            state = read_json(project.state_file)
+            result = {"mode": state["mode"], "stages": stage_statuses(project, state),
+                      "confirmed": {key: checkpoints_current(project, state, key)
+                                    for key in CONFIRMATIONS}}
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+        if args.action == "init":
+            project.root.mkdir(parents=True, exist_ok=True)
+        with project.lock():
+            if args.action == "run":
+                run_solver(project, args)
+                return
+            if args.action == "coverage":
+                _, _, markdown = question_coverage(project)
+                write_text(project.path("coverage.md"), markdown)
+                print("Wrote coverage.md.")
+                return
+            if args.action == "audit":
+                audit = audit_paper(project)
+                report = project.path("audit.json")
+                write_json(report, audit)
+                print(f"Consistency audit: {audit['status']}.")
+                if audit.get("warnings"):
+                    print(f"Review leads (non-blocking): {len(audit['warnings'])}; see audit.json warnings.")
+                print(f"audit_sha256: {digest(report)}")
+                return
+            if args.action == "init":
+                if project.state_file.exists():
+                    raise ValueError("A workflow already exists; use status to resume")
+                state = {"mode": args.mode, "stages": {}, "confirmations": {}, "rollbacks": []}
+                print(f"Initialized {args.mode} workflow.")
+            else:
+                state = read_json(project.state_file)
+                if args.action == "confirm":
+                    confirm(project, state, args)
+                elif args.action == "rollback":
+                    rollback(state, args)
+                elif args.action == "complete":
+                    complete(project, state, args)
+            write_json(project.state_file, state)
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+        parser.exit(1, f"{exc}\n")
+
+
+if __name__ == "__main__":
+    main()

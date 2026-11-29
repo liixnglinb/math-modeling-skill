@@ -1,0 +1,6 @@
+{
+  "baseline": {"question":"1","file":"results.json","key":"/baseline/total_cost","format":"d","evidence":"全部开仓的运输线性规划和成本分项复算。"},
+  "optimal": {"question":"2","file":"results.json","key":"/optimal/total_cost","format":"d","evidence":"混合整数解逐约束复算，并与全部开仓组合的线性松弛下界核对。"},
+  "savings": {"question":"2","file":"results.json","key":"/savings_pct","format":".2f","evidence":"同口径的基准成本与优化成本之差除以基准成本。"},
+  "stress": {"question":"3","file":"results.json","key":"/stress/total_cost","format":"d","evidence":"需求逐点向上取整后重跑并重新枚举，整数方案与下界相等。"}
+}

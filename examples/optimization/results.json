@@ -1,0 +1,91 @@
+{
+  "baseline": {
+    "status": "optimal",
+    "total_cost": 643,
+    "fixed_cost": 425,
+    "freight": 218,
+    "open": [
+      "A",
+      "B",
+      "C"
+    ],
+    "shipments": [
+      [
+        34,
+        0,
+        0
+      ],
+      [
+        0,
+        39,
+        0
+      ],
+      [
+        0,
+        0,
+        36
+      ]
+    ],
+    "lp_lower_bound": 643.0,
+    "feasible_patterns": 1
+  },
+  "optimal": {
+    "status": "optimal",
+    "total_cost": 580,
+    "fixed_cost": 255,
+    "freight": 325,
+    "open": [
+      "B",
+      "C"
+    ],
+    "shipments": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        5,
+        39,
+        0
+      ],
+      [
+        29,
+        0,
+        36
+      ]
+    ],
+    "lp_lower_bound": 580.0,
+    "feasible_patterns": 4
+  },
+  "stress": {
+    "status": "optimal",
+    "total_cost": 662,
+    "fixed_cost": 255,
+    "freight": 407,
+    "open": [
+      "B",
+      "C"
+    ],
+    "shipments": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        20,
+        47,
+        0
+      ],
+      [
+        21,
+        0,
+        44
+      ]
+    ],
+    "lp_lower_bound": 662.0,
+    "feasible_patterns": 4
+  },
+  "savings_pct": 9.797822706065318
+}

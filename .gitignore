@@ -1,0 +1,21 @@
+# 本地工作区：赛题原件、参赛项目、下载的第三方工具、临时输出，都不入库
+projects/
+赛题2026/
+tools/
+output/
+
+# 编译与运行产物
+**/build/
+**/__pycache__/
+*.pyc
+.venv/
+*.aux
+*.log
+*.out
+*.fls
+*.fdb_latexmk
+
+# 系统杂项
+.DS_Store
+Thumbs.db
+*.tmp

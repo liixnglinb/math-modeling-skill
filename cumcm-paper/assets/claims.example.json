@@ -1,0 +1,9 @@
+{
+  "example": {
+    "question": "1",
+    "file": "results/metrics.json",
+    "key": "/main/score",
+    "format": ".2f",
+    "evidence": "用留出集和独立误差统计脚本复核。"
+  }
+}

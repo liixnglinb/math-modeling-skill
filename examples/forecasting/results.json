@@ -1,0 +1,145 @@
+{
+  "mae": {
+    "baseline": 5.6875,
+    "full_history": 1.1169687950938538,
+    "recent_24": 0.9520833333335155
+  },
+  "predictions": [
+    186.31628787878805,
+    179.566287878788,
+    195.81628787878802,
+    205.81628787878802
+  ],
+  "improvement_pct": 80.36098821813005,
+  "worst_backtest_error": 3.0267857142855235,
+  "backtest": [
+    {
+      "week": 33,
+      "observed": 163,
+      "origin": 32,
+      "baseline": 159.0,
+      "full_history": 164.0982142857145,
+      "recent_24": 165.07500000000007
+    },
+    {
+      "week": 34,
+      "observed": 158,
+      "origin": 32,
+      "baseline": 151.0,
+      "full_history": 157.22321428571445,
+      "recent_24": 157.90833333333342
+    },
+    {
+      "week": 35,
+      "observed": 176,
+      "origin": 32,
+      "baseline": 167.0,
+      "full_history": 172.97321428571448,
+      "recent_24": 173.07500000000007
+    },
+    {
+      "week": 36,
+      "observed": 184,
+      "origin": 32,
+      "baseline": 180.0,
+      "full_history": 183.0982142857145,
+      "recent_24": 184.40833333333342
+    },
+    {
+      "week": 37,
+      "observed": 169,
+      "origin": 36,
+      "baseline": 163.0,
+      "full_history": 169.6041666666665,
+      "recent_24": 170.0833333333334
+    },
+    {
+      "week": 38,
+      "observed": 163,
+      "origin": 36,
+      "baseline": 158.0,
+      "full_history": 162.9374999999998,
+      "recent_24": 162.91666666666669
+    },
+    {
+      "week": 39,
+      "observed": 180,
+      "origin": 36,
+      "baseline": 176.0,
+      "full_history": 178.93749999999983,
+      "recent_24": 178.91666666666669
+    },
+    {
+      "week": 40,
+      "observed": 190,
+      "origin": 36,
+      "baseline": 184.0,
+      "full_history": 188.82638888888872,
+      "recent_24": 190.08333333333337
+    },
+    {
+      "week": 41,
+      "observed": 177,
+      "origin": 40,
+      "baseline": 169.0,
+      "full_history": 175.05833333333294,
+      "recent_24": 175.77500000000222
+    },
+    {
+      "week": 42,
+      "observed": 167,
+      "origin": 40,
+      "baseline": 163.0,
+      "full_history": 168.4583333333331,
+      "recent_24": 168.60833333333557
+    },
+    {
+      "week": 43,
+      "observed": 185,
+      "origin": 40,
+      "baseline": 180.0,
+      "full_history": 184.558333333333,
+      "recent_24": 185.27500000000228
+    },
+    {
+      "week": 44,
+      "observed": 195,
+      "origin": 40,
+      "baseline": 190.0,
+      "full_history": 194.45833333333294,
+      "recent_24": 195.94166666666902
+    },
+    {
+      "week": 45,
+      "observed": 180,
+      "origin": 44,
+      "baseline": 177.0,
+      "full_history": 180.7454545454545,
+      "recent_24": 181.24166666666756
+    },
+    {
+      "week": 46,
+      "observed": 175,
+      "origin": 44,
+      "baseline": 167.0,
+      "full_history": 173.83636363636361,
+      "recent_24": 173.9083333333342
+    },
+    {
+      "week": 47,
+      "observed": 191,
+      "origin": 44,
+      "baseline": 185.0,
+      "full_history": 190.10909090909087,
+      "recent_24": 190.74166666666758
+    },
+    {
+      "week": 48,
+      "observed": 202,
+      "origin": 44,
+      "baseline": 195.0,
+      "full_history": 200.01818181818177,
+      "recent_24": 201.24166666666756
+    }
+  ]
+}

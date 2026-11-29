@@ -1,0 +1,11 @@
+{
+  "week49": {"question":"1","file":"results.json","key":"/predictions/0","format":".2f","evidence":"用第1—48周回归并外推第49周。"},
+  "week50": {"question":"1","file":"results.json","key":"/predictions/1","format":".2f","evidence":"用第1—48周回归并外推第50周。"},
+  "week51": {"question":"1","file":"results.json","key":"/predictions/2","format":".2f","evidence":"用第1—48周回归并外推第51周。"},
+  "week52": {"question":"1","file":"results.json","key":"/predictions/3","format":".2f","evidence":"用第1—48周回归并外推第52周。"},
+  "baseline": {"question":"2","file":"results.json","key":"/mae/baseline","format":".2f","evidence":"从16行回测明细复算同期基线的MAE。"},
+  "model": {"question":"2","file":"results.json","key":"/mae/full_history","format":".2f","evidence":"从16行回测明细复算扩展窗口模型的MAE。"},
+  "gain": {"question":"2","file":"results.json","key":"/improvement_pct","format":".2f","evidence":"使用未舍入的基线与主模型MAE算相对下降。"},
+  "recent": {"question":"3","file":"results.json","key":"/mae/recent_24","format":".2f","evidence":"沿用同四个原点但训练窗口限定24周，复算MAE。"},
+  "worst": {"question":"3","file":"results.json","key":"/worst_backtest_error","format":".2f","evidence":"对16次绝对误差取最大值。"}
+}

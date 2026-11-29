@@ -1,0 +1,9 @@
+{
+  "warehouses": ["A", "B", "C"],
+  "destinations": ["X", "Y", "Z"],
+  "capacity": [80, 70, 65],
+  "fixed_cost": [170, 140, 115],
+  "unit_cost": [[2, 8, 5], [6, 2, 4], [5, 5, 2]],
+  "demand": [34, 39, 36],
+  "increase_percent": 20
+}

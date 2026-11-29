@@ -1,0 +1,4 @@
+interface:
+  display_name: "国赛本科组数学建模论文"
+  short_description: "为数学建模国赛本科组提供审题、多路线建模、求解复现、中文论文生成、隔离子Agent审稿与无意重复检查"
+  default_prompt: "用 $cumcm-paper 根据我提供的国赛本科组赛题和附件，生成可复现的参考论文。"
