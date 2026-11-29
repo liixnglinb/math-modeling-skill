@@ -24,8 +24,8 @@ description: 专用于全国大学生数学建模竞赛（CUMCM、数模国赛�
 | **流程骨架**（9 阶段怎么流转） | `references/workflow.md` | 每阶段输入/产物/验收、命令、回退 |
 | **阶段 1–3 审题·数据·建模** | `references/modeling.md` | 审题审核点、数据体检、路线阶梯、路线审核点、小规模试算、模型定型、按题型验证 |
 | **阶段 6→7 论证蓝图** | `references/workflow.md` + `assets/claim-evidence.example.md` | 正文前锁死 3–4 条核心主张，逐条填证据、基线、潜在质疑与回应边界 |
-| **阶段 7 写作** | `references/writing.md` | **以 claim-evidence 为叙事脊柱**、摘要、**问题分析硬性契约**、**小问五段式骨架**、三维验证写作、文献真实检索与实质对话、版式、**句式结构反 AI 化**、三组正反例锚点 |
-| **阶段 7 对标**（可选，想冲高分时） | `references/benchmark.md` | 逐节拆解公开优秀论文、章内五节骨架、八个深度动作、差异清单模板、对标红线 |
+| **阶段 7 写作** | `references/writing.md` | **以 claim-evidence 为叙事脊柱**、摘要、**问题分析硬性契约**、**小问六节骨架（唯一口径）**、三维验证写作、文献真实检索与实质对话、版式、**句式结构反 AI 化**、三组正反例锚点 |
+| **阶段 7 对标**（可选，想冲高分时） | `references/benchmark.md` | 逐节拆解公开优秀论文、章内六节骨架（与 writing.md 同口径）、八个深度动作、差异清单模板、对标红线 |
 | **阶段 7 图表** | `references/figures.md` | **任务→组合图型映射表**、**三层信息密度**、数据图（plot_style 新 API）、**流程图 HTML/CSS 模板（禁 matplotlib 手绘）**、图 1/图 2 必备图、图例防压线与表格防挤压、自查清单 |
 | **阶段 8 审稿** | `references/review.md` + `assets/rebuttal.example.md` | 隔离子 Agent、CRITICAL/MAJOR/MINOR 分级、Rebuttal 逐条关闭、CRITICAL 二次复核门禁 |
 | **阶段 9 交付** | `references/delivery.md`、`references/originality.md` | 编译 PDF、数值绑定、无意重复检查 |

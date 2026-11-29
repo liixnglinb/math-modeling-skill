@@ -61,7 +61,6 @@ def lualatex_chinese_ready():
     layout = Path(__file__).resolve().parents[1] / "assets" / "layout_lualatex.tex"
     try:
         import tempfile
-        from pathlib import Path
         with tempfile.TemporaryDirectory(prefix="cumcm-env-") as folder:
             root = Path(folder)
             if shutil.which("kpsewhich"):

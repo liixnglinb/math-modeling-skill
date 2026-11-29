@@ -272,6 +272,43 @@ def test_heading_style_parity():
     assert "12" in ssub_line and "heiti" in ssub_line and r"\centering" not in ssub_line
 
 
+def test_lualatex_probe():
+    """lualatex_chinese_ready() 直接调用不得崩溃；精简容器兜底分支必须能编译。"""
+    import inspect
+    sys.path.insert(0, str(SCRIPTS))
+    import env_check
+    # 函数体内不得再有局部 `from pathlib import Path`（会把 Path 变成局部变量，
+    # 导致函数开头 Path(__file__) 抛 UnboundLocalError）。
+    source = inspect.getsource(env_check.lualatex_chinese_ready)
+    assert "from pathlib" not in source, "local pathlib import reintroduced"
+    ready, detail = env_check.lualatex_chinese_ready()
+    assert isinstance(ready, bool) and isinstance(detail, str), (ready, detail)
+
+    lua = (SCRIPTS.parent / "assets" / "layout_lualatex.tex").read_text(encoding="utf-8")
+    lua_branch = lua.split("\n\\ifcumcmLua\n")[1].split("\n\\else\n")[0]
+    assert "babelprovide" in lua_branch, "LuaLaTeX 分支缺少 babel 中文兜底"
+    assert r"\ifcumcmTitlesec" in lua, "titlesec 必须条件加载"
+    if not shutil.which("lualatex"):
+        print("skip lualatex fallback compile: lualatex not installed")
+        return
+    # 同时抽掉 luatexja 与 titlesec，模拟最精简容器：两个兜底都必须出 PDF。
+    bare = lua.replace("luatexja-fontspec.sty", "nonexistent-luatexja.sty") \
+              .replace("titlesec.sty", "nonexistent-titlesec.sty")
+    with TemporaryDirectory(prefix="cumcm-lua-probe-") as temp:
+        root = Path(temp)
+        (root / "layout.tex").write_text(bare, encoding="utf-8")
+        (root / "probe.tex").write_text(
+            "\\documentclass[12pt]{article}\\usepackage{geometry}\\input{%s}\n"
+            "\\begin{document}中文测试\\section{问题重述}正文汉字。"
+            "\\subsection{小问骨架}测试\\subsubsection{三级}测试\\end{document}\n"
+            % (root / "layout.tex").as_posix(), encoding="utf-8")
+        proc = subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error",
+                               "-no-shell-escape", "probe.tex"],
+                              cwd=root, capture_output=True, timeout=240)
+        assert proc.returncode == 0 and (root / "probe.pdf").is_file(), \
+            (proc.stdout or b"")[-2000:].decode("utf-8", "replace")
+
+
 def test_abstract_overflow(isolated):
     """摘要写超了必须被拦住，不能悄悄把关键词挤到第 2 页。"""
     folder = isolated / "overflow"
@@ -379,6 +416,7 @@ def main():
         test_consistency_check(isolated)
         test_handwritten_filter(isolated)
         test_heading_style_parity()
+        test_lualatex_probe()
         test_engine_fallback(isolated)
         test_package_whitelist(isolated, opt)
         env = json.loads(cli(SCRIPTS / "env_check.py", "--json"))
@@ -386,7 +424,7 @@ def main():
         assert backend["detail"].startswith(("html", "tikz")), backend
     print("Two papers reproduced; missing materials, infeasibility, changed numbers and overlap verified.")
     print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
-          "handwritten-number filter, heading parity, flowchart backend, "
+          "handwritten-number filter, heading parity, lualatex probe/fallback, flowchart backend, "
           "engine fallback and AI-disclosure whitelist verified.")
 
 
