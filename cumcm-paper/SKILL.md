@@ -53,11 +53,36 @@ description: 专用于全国大学生数学建模竞赛（CUMCM、数模国赛�
 | 维度 | `strict`（正式赛期、深度打磨） | `express`（赛后复盘、快速端到端） |
 |---|---|---|
 | 启动命令 | `workflow.py init --mode contest --pace strict` | `workflow.py init --mode training --pace express` |
-| 过程文档 | 九阶段各自成文（problem/data/routes/assumptions/symbols/model/execution/validation…） | 前四步合并成一份 `brief.md`（题面+数据体检+路线+假设符号） |
+| 过程文档 | 九阶段各自成文（problem/data/routes/assumptions/symbols/model/execution/validation…） | **只写 4 组核心产物**：`model_plan.md`（审题+体检+路线+假设符号+求解记录+三维验证）、`claim-evidence.md`、`claims.json`、`paper.md`+审稿与交付记录（review/rebuttal/delivery） |
 | 人工确认 | 保留三处停顿：路线、假设与模型、最终结果 | 后置到成稿后统一复核，中途只在缺件或冲突时提问 |
 | 可信底线 | 数值绑定、基线对比、版式硬校验、匿名审计、独立审稿 | **完全一致，一项不放松** |
 
-快跑不是"降标准"，只是"少写中间文档"。缺 `brief.md` 里的小问清单、缺 `claims.json` 的数值绑定、缺 `claim-evidence.md` 的论证蓝图、缺审计与分级审稿/Rebuttal 闭环，照样卡住。
+快跑不是"降标准"，只是"少写中间文档"：`coverage.json`、`audit.json`、`logs/`、`build/` 是机器生成或校验的结构化证据，不算写作负担。**数值绑定、消融验证、独立审稿、版式门禁四条底线一项不放松**——缺 `model_plan.md` 里的小问清单、缺基线/消融/失效记录、缺 `claims.json` 绑定、缺论证蓝图、缺分级审稿与 Rebuttal 闭环，照样卡住。
+
+**express 端到端最短命令链（照抄即可）：**
+
+```text
+python scripts/workflow.py --root 项目 init --mode training --pace express
+# 写 model_plan.md：## Q1…小问清单 + 数据体检 + 路线 + 假设符号 + 求解记录 + 三维验证
+python scripts/workflow.py --root 项目 complete 1
+python scripts/workflow.py --root 项目 complete 2
+python scripts/workflow.py --root 项目 complete 3
+python scripts/workflow.py --root 项目 run --id solve-01 --input solve.py --input 附件.json --output results.json -- python solve.py
+python scripts/workflow.py --root 项目 complete 4 --run solve-01
+python scripts/workflow.py --root 项目 complete 5
+# 写 coverage.json（逐问→证据/绑定）
+python scripts/workflow.py --root 项目 complete 6
+# 写 claim-evidence.md + paper.md + claims.json
+python scripts/workflow.py --root 项目 complete 7
+python scripts/workflow.py --root 项目 audit
+# 隔离子 Agent 审稿 → review.md；逐条回应 → rebuttal.md
+python scripts/workflow.py --root 项目 complete 8
+python scripts/paper.py 项目/paper.md 项目/claims.json --out 项目/build
+python scripts/originality.py 项目/build/paper.md --out 项目/originality.json
+# 写 delivery.md（交付说明：复跑入口、验证范围、保留限制）
+python scripts/workflow.py --root 项目 complete 9
+```
+
 
 ## 从赛题到论文（九阶段 + 提交打包）
 

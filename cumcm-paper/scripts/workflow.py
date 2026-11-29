@@ -14,7 +14,8 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import unquote
 
 sys.dont_write_bytecode = True
-from paper import APPENDIX, BODY, CLAIM, bind_paper, compile_paper, digest, read_json
+from paper import (APPENDIX, BODY, CLAIM, bind_paper, compile_paper, digest,
+                   handwritten_numbers, read_json)
 
 
 ARTIFACTS = {
@@ -28,14 +29,16 @@ ARTIFACTS = {
     8: ("audit.json", "review.md", "rebuttal.md"),
     9: ("build/paper.pdf", "build/paper-audit.json", "originality.json", "delivery.md"),
 }
-# 快跑模式：过程文档合并成一份 brief.md，四个分析阶段共用它；
-# 数值绑定、审计、独立审稿、交付校验一律不放松。
+# 快跑模式：人写的过程文档收敛为 4 组核心产物——model_plan.md（审题/体检/路线/
+# 假设符号/求解记录/三维验证）、claim-evidence.md、claims.json、paper.md+审稿记录；
+# coverage/audit/logs/build 是机器生成或机器校验的结构化证据，不占写作注意力。
+# 数值绑定、消融验证、独立审稿、版式门禁四条底线与 strict 完全一致。
 EXPRESS_ARTIFACTS = {
-    1: ("brief.md",),
-    2: ("brief.md",),
-    3: ("brief.md",),
-    4: ("execution.md",),
-    5: ("validation.md",),
+    1: ("model_plan.md",),
+    2: ("model_plan.md",),
+    3: ("model_plan.md",),
+    4: ("model_plan.md",),
+    5: ("model_plan.md",),
     6: ("coverage.json", "coverage.md"),
     7: ("paper.md", "claims.json", "claim-evidence.md"),
     8: ("audit.json", "review.md", "rebuttal.md"),
@@ -141,8 +144,9 @@ class Project:
             path.unlink()
 
     def question_ids(self):
-        # 快跑模式只有 brief.md，题面与小问清单可以合在里面。
-        name = "problem.md" if self.path("problem.md").is_file() else "brief.md"
+        # 快跑模式只有 model_plan.md（旧项目可能还叫 brief.md），小问清单合在里面。
+        name = next((candidate for candidate in ("problem.md", "model_plan.md", "brief.md")
+                     if self.path(candidate).is_file()), "problem.md")
         ids = QUESTION.findall(self.text(name))
         if not ids or len(set(ids)) != len(ids):
             raise ValueError(f"{name} needs unique Q1, Q2, ... Markdown headings")
@@ -240,7 +244,8 @@ def question_coverage(project):
     ids = project.question_ids()
     declared = read_json(project.file("coverage.json"))["questions"]
     rows = {}
-    source = "problem.md" if project.path("problem.md").is_file() else "brief.md"
+    source = next((candidate for candidate in ("problem.md", "model_plan.md", "brief.md")
+                   if project.path(candidate).is_file()), "problem.md")
     files = {source, "coverage.json"}
     markdown = ["# 逐问覆盖", ""]
     if not isinstance(declared, list):
@@ -354,13 +359,12 @@ def paper_warnings(text, abstract):
             warnings.append({"type": "figure_unit_missing", "figure": target, "caption": caption,
                              "note": "图注未见单位线索，请审稿核对坐标轴与数值单位。"})
     # Numbers typed by hand in the abstract bypass claim binding; list for review.
+    # 与 paper.py 共用同一套过滤：年份/编号/常数/题给设定不算漏绑。
     stripped = re.sub(r"\A---[ \t]*\n.*?\n---[ \t]*(?:\n|$)", "", abstract, flags=re.S)
-    stripped = CLAIM.sub("", stripped)
-    for match in re.finditer(r"\d+(?:\.\d+)?\s*%?", stripped):
-        context = stripped[max(0, match.start() - 12):match.end() + 12].replace("\n", " ")
-        warnings.append({"type": "abstract_handwritten_number", "value": match.group().strip(),
-                         "context": context.strip(),
-                         "note": "摘要中的手写数字，若为关键结果应改用 {{claim}} 绑定。"})
+    for hit in handwritten_numbers(stripped):
+        warnings.append({"type": "abstract_handwritten_number", "value": hit["value"],
+                         "context": hit["context"],
+                         "note": "摘要中的手写结果数字，若为关键结果应改用 {{claim}} 绑定。"})
     # Abstract-specific review leads: no formulas, adequate length, no thousands separators.
     body_of_abstract = re.sub(r"\A---[ \t]*\n.*?\n---[ \t]*(?:\n|$)", "", abstract, flags=re.S)
     if re.search(r"\$[^$]+\$|\$\$", body_of_abstract):
@@ -427,6 +431,8 @@ def audit_paper(project):
     paths = {"paper.md", "claims.json", *figures}
     paths.update(name for stage in (2, 3, 4, 5) for name in ARTIFACTS[stage]
                  if project.path(name).is_file())
+    if project.path("model_plan.md").is_file():
+        paths.add("model_plan.md")
     state = read_json(project.state_file) if project.state_file.is_file() else {"stages": {}}
     paths.update(state["stages"].get("7", {}).get("files", {}))
     for name, binding in bindings.items():
@@ -649,6 +655,13 @@ def complete(project, state, args):
         for run_id in args.run:
             manifest, run = project.run_record(run_id)
             files.update([manifest, *run["inputs"], *run["outputs"]])
+    elif stage == 5 and state.get("pace") == "express":
+        # express 只省文档，不省验证：三维验证必须写在 model_plan.md 里。
+        plan = project.text("model_plan.md")
+        missing = [word for word in ("基线", "消融", "失效") if word not in plan]
+        if missing:
+            raise ValueError("model_plan.md 缺少三维验证记录：" + "、".join(missing) +
+                             "；express 不放松基线对比、消融实验与失效边界")
     elif stage == 6:
         rows, evidence, markdown = question_coverage(project)
         write_text(project.path("coverage.md"), markdown)
@@ -703,7 +716,8 @@ def build_parser():
     init.add_argument("--mode", choices=("training", "contest"), required=True)
     init.add_argument("--pace", choices=PACES, default=None,
                       help="strict: 九阶段全套过程文档 + 三处人工确认；"
-                           "express: 过程文档合并为 brief.md、确认后置（默认 training=express, contest=strict）")
+                           "express: 过程文档收敛为 model_plan.md 等 4 组核心产物、确认后置"
+                           "（默认 training=express, contest=strict）")
     for action in ("status", "coverage", "audit"):
         commands.add_parser(action)
     execute = commands.add_parser("run")

@@ -12,7 +12,7 @@
 | 6 逐问闭环 | 题面、模型、运行与验证 | `coverage.json`、生成的 `coverage.md` | 逐问回答、解释、核对前后问衔接；每问关联模型、代码或推导、结果、图表和论文节。完整结论只来自已验证的小问。 |
 | **6→7 论证蓝图门** | 覆盖表、验证报告、消融与失效实验 | `claim-evidence.md` | **正文动笔前强制完成**。用 [示例](../assets/claim-evidence.example.md) 列 3–4 条核心主张，每条填齐“核心主张 / 支撑证据 / 对比基线 / 潜在质疑 / 回应与边界”五列；证据绑定真实定理、脚本、`{{claim:id}}` 或图表。`complete 7` 会拦截缺表、空列或条数不符。 |
 | 7 写作 | 逐问闭环、验证材料与论证蓝图 | `paper.md`、`claims.json`、`claim-evidence.md` | **以 `claim-evidence.md` 为叙事脊柱**，正文先写，摘要最后写，行文遵循 [行文指引](writing.md)。不能服务核心主张或必要前置推演的段落删减。覆盖表对应唯一可定位的正文标题。摘要量值在正文沿用同一数值绑定。部分稿明确说明欠缺。 |
-| 8 审计与审稿 | 源稿、闭环、运行证据 | `audit.json`、`review.md`、`rebuttal.md` | 自动检查小问、证据、引用的结果版本和数值绑定。独立 reviewer 在**隔离的子 Agent 上下文**中核验，意见按 `[CRITICAL-n]/[MAJOR-n]/[MINOR-n]` 编号；主 Agent 按 [回应表](../assets/rebuttal.example.md) 逐条填处理结论、改动位置和复验结果。**未关闭的 CRITICAL/MAJOR 禁止交付；有 CRITICAL 时必须由隔离子 Agent 二次复核并登记范围。**见 [审稿指引](review.md)。 |
+| 8 审计与审稿 | 源稿、闭环、运行证据 | `audit.json`、`review.md`、`rebuttal.md` | 自动检查小问、证据、引用的结果版本和数值绑定。独立 reviewer 在**隔离的子 Agent 上下文**中核验，意见按 `[CRITICAL-n]/[MAJOR-n]/[MINOR-n]` 编号；主 Agent 按 [回应表](../assets/rebuttal.example.md) 逐条填处理结论、改动位置和复验结果。**未关闭的 CRITICAL/MAJOR 禁止交付；有 CRITICAL 时必须由隔离子 Agent 二次复核并登记范围**。分级与回应格式见 [审稿指引](review.md)。 |
 | 9 原创性与交付 | 经审计、独立审阅和人工确认的稿件 | `build/paper.pdf`、`build/paper-audit.json`、`originality.json`、`delivery.md` 及复现材料 | 再核对当届规则、匿名、AI 声明、版本、实际查重范围和编译结果；交付说明列出文件、复跑命令、验证范围、待核验项与部分结果。 |
 
 ## 使用命令
@@ -40,20 +40,38 @@ python scripts/workflow.py --root 项目 confirm results --record "记录团队�
 | | `strict` | `express` |
 |---|---|---|
 | 启动 | `init --mode contest`（或 `--pace strict`） | `init --mode training --pace express` |
-| 阶段 1–3 产物 | `problem.md`、`data.md`、`routes.md` + `assumptions.md` + `symbols.md` + `model.md` | 合并为一份 `brief.md`（题面、小问清单、数据体检、路线、假设符号都在里面） |
+| 人写的核心产物 | 九阶段各自成文（problem/data/routes/assumptions/symbols/model/execution/validation…） | **只有 4 组**：`model_plan.md`、`claim-evidence.md`、`claims.json`、`paper.md` + 审稿与交付记录（`review.md`/`rebuttal.md`/`delivery.md`） |
+| 阶段 1–5 产物 | 各自独立文件 | 全部并入 `model_plan.md`：题面与小问清单（`## Q1 …`）、数据体检、路线比较、假设与符号、求解记录、三维验证（基线/消融/失效） |
 | 确认门 | 阶段 3 前必须 `confirm route` + `confirm assumptions`，阶段 9 前 `confirm results` | 跳过中途确认，成稿后统一复核（`status` 里仍能看出哪些门没过） |
-| 阶段 4 起 | 同左 | 同左，不放松 |
+| 机器证据 | `coverage.json`、`audit.json`、`logs/`、`build/` | **完全相同**——这些是脚本生成或校验的结构化证据，不算写作负担 |
 
-快跑模式只合并过程文档、后置人工确认；`complete 4/5` 的运行证据、阶段 6 的逐问覆盖、阶段 7 的数值绑定、阶段 8 的审计与独立审稿、阶段 9 的交付校验，一律与 strict 相同。缺 `brief.md` 里的小问清单时 `complete 1` 直接报错。
+快跑模式只收敛人写的过程文档、后置人工确认；**数值绑定、消融验证、独立审稿、版式门禁四条底线一项不放松**：`complete 4` 仍要真实运行记录，`complete 5` 会检查 `model_plan.md` 里写没写基线/消融/失效三件事，`complete 7` 仍卡论证蓝图与绑定，`complete 8` 仍卡分级审稿与 Rebuttal 闭环。缺 `model_plan.md` 里的小问清单时 `complete 1` 直接报错。
+
+**express 端到端最短命令链（照抄即可，`#` 后是该步要写的文件）：**
 
 ```text
 python scripts/workflow.py --root 项目 init --mode training --pace express
-python scripts/workflow.py --root 项目 complete 1     # 认 brief.md
-python scripts/workflow.py --root 项目 complete 2     # 同一个 brief.md
-python scripts/workflow.py --root 项目 complete 3     # 不再阻塞在 route/assumptions
+# 写 model_plan.md：## Q1…小问清单 + 数据体检 + 路线 + 假设符号 + 求解记录 + 三维验证
+python scripts/workflow.py --root 项目 complete 1
+python scripts/workflow.py --root 项目 complete 2
+python scripts/workflow.py --root 项目 complete 3
+python scripts/workflow.py --root 项目 run --id solve-01 --input solve.py --input 附件.json --output results.json -- python solve.py
+python scripts/workflow.py --root 项目 complete 4 --run solve-01
+python scripts/workflow.py --root 项目 complete 5
+# 写 coverage.json（逐问→证据/绑定，参照 assets/coverage.example.json）
+python scripts/workflow.py --root 项目 complete 6
+# 写 claim-evidence.md + paper.md + claims.json
+python scripts/workflow.py --root 项目 complete 7
+python scripts/workflow.py --root 项目 audit
+# 隔离子 Agent 审稿 → review.md；逐条回应 → rebuttal.md
+python scripts/workflow.py --root 项目 complete 8
+python scripts/paper.py 项目/paper.md 项目/claims.json --out 项目/build
+python scripts/originality.py 项目/build/paper.md --out 项目/originality.json
+# 写 delivery.md（交付说明：复跑入口、验证范围、保留限制）
+python scripts/workflow.py --root 项目 complete 9
 ```
 
-每次 `run` 使用新的 ID，记录真正运行的命令、输入/输出指纹、返回码和 `logs/` 下的日志。声明的结果文件应由本次运行重新生成。若已有旧输出，脚本先保留旧版，运行失败时恢复原文件并归档已写出的失败结果。求解正确性仍用独立验证证明。分阶段或多问可以登记多次运行，`complete 4` 可重复传 `--run`。无程序的完整推导用 `complete 4 --derivation-only`，在 `execution.md` 写清推导文件和核算方法。数据暂缺或失败时，从求解或验证阶段起可用 `--partial --note 原因` 记录部分完成，并在逐问表里逐项注明原因。部分状态会延续到交付，恢复后重新验收相关阶段。确认最终结果前先用 `complete 8` 登记独立审稿。
+每次 `run` 使用新的 ID，记录真正运行的命令、输入/输出指纹、返回码和 `logs/` 下的日志。声明的结果文件应由本次运行重新生成。若已有旧输出，脚本先保留旧版，运行失败时恢复原文件并归档已写出的失败结果。求解正确性仍用独立验证证明。分阶段或多问可以登记多次运行，`complete 4` 可重复传 `--run`。无程序的完整推导用 `complete 4 --derivation-only`，在 `execution.md`（express 写在 `model_plan.md`）写清推导文件和核算方法。数据暂缺或失败时，从求解或验证阶段起可用 `--partial --note 原因` 记录部分完成，并在逐问表里逐项注明原因。部分状态会延续到交付，恢复后重新验收相关阶段。确认最终结果前先用 `complete 8` 登记独立审稿。
 
 ## 回退与部分成果
 

@@ -38,7 +38,7 @@ python verify_workflow.py
 | | `strict`（正式赛期） | `express`（复盘 / 快速端到端） |
 |---|---|---|
 | 启动 | `workflow.py init --mode contest --pace strict` | `workflow.py init --mode training --pace express` |
-| 过程文档 | 九阶段各自成文 | 前四步合并成一份 `brief.md` |
+| 过程文档 | 九阶段各自成文 | 收敛为 4 组核心产物（`model_plan.md` / `claim-evidence.md` / `claims.json` / `paper.md`+审稿记录） |
 | 人工确认 | 路线、假设与模型、最终结果三处停顿 | 后置到成稿后统一复核 |
 | 数值绑定 / 版式校验 / 审计 / 审稿 | 强制 | **同样强制** |
 

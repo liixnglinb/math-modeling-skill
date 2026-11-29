@@ -196,8 +196,83 @@ def verify(root):
     assert status()["9"]["status"] == "partial"
 
 
+def verify_express(root):
+    """express 快跑：4 组核心产物走通九阶段，三维验证缺项仍被拦截。"""
+    def workflow(*args, **kwargs):
+        return cli(SCRIPTS / "workflow.py", "--root", root, *args, **kwargs)
+
+    def text(name, value):
+        (root / name).write_text(value, encoding="utf-8")
+
+    case = EXAMPLES / "optimization"
+    for name in ("network.json", "solve.py", "paper.md", "claims.json"):
+        shutil.copyfile(case / name, root / name)
+    plan = ("# 建模计划\n\n## Q1 全开仓\n最低成本。\n\n## Q2 自由选择\n最低成本。\n\n"
+            "## Q3 需求增加\n重做方案。\n\n## 数据体检\n需求单位为箱，费用单位为元。\n\n"
+            "## 路线\n整数规划主解，开仓组合枚举核对。\n\n"
+            "## 假设与符号\n需求确定、整箱发送；y 启用变量，x 调拨箱数。\n\n"
+            "## 求解记录\n运行入口 python solve.py，SciPy HiGHS。\n\n"
+            "## 验证\n基线：全开仓方案逐项复算。消融：去掉自主选仓模块后费用退化。"
+            "失效：需求超出总容量时模型不可行，已构造反例确认。\n")
+    text("model_plan.md", plan.replace("消融：去掉自主选仓模块后费用退化。", ""))
+    workflow("init", "--mode", "training", "--pace", "express")
+    workflow("complete", 1)
+    workflow("complete", 2)
+    workflow("complete", 3)
+    workflow("run", "--id", "solve-01", "--input", "solve.py", "--input", "network.json",
+             "--output", "results.json", "--", sys.executable, "solve.py")
+    workflow("complete", 4, "--run", "solve-01")
+    workflow("complete", 5, expected=1, contains="消融")
+    text("model_plan.md", plan)
+    for stage in (1, 2, 3):
+        workflow("complete", stage)
+    workflow("complete", 4, "--run", "solve-01")
+    workflow("complete", 5)
+
+    rows = []
+    for qid, section, answer, claims in (
+        ("Q1", "问题一　全开仓基准", "全开仓的最小总费用见实际结果。", ["baseline"]),
+        ("Q2", "问题二　自主选仓", "启用 B、C，节省率见结果与核算。", ["optimal", "savings"]),
+        ("Q3", "问题三　需求上升", "增加需求后复算启用仓与总费用。", ["stress"]),
+    ):
+        rows.append({"id": qid, "section": section, "status": "verified", "answer": answer,
+                     "method": "code", "model": "model_plan.md", "validation": "model_plan.md",
+                     "evidence": ["results.json"], "code": ["solve.py"], "runs": ["solve-01"],
+                     "claims": claims, "abstract_claims": claims})
+    save(root / "coverage.json", {"questions": rows})
+    workflow("complete", 6)
+    text("claim-evidence.md", """# 核心主张—证据映射表
+
+| 核心主张 | 支撑证据 | 对比基线 | 潜在质疑 | 回应与边界 |
+| --- | --- | --- | --- | --- |
+| 全开仓成本可复算 | {{claim:baseline}} 与 solve.py | 手工全开仓方案 | 单位是否统一 | 第 1 问按箱和元复核 |
+| 自主选仓降低费用 | {{claim:optimal}}、{{claim:savings}} | 全开仓基线 | 是否满足容量 | 第 2 问逐项复核约束 |
+| 需求上升后方案仍可行 | {{claim:stress}} 与压力重跑 | 原需求方案 | 是否可外推 | 仅对题给压力情景成立 |
+""")
+    workflow("complete", 7)
+    workflow("audit", contains="Consistency audit: pass")
+    checksum = sha256((root / "audit.json").read_bytes()).hexdigest()
+    text("review.md", f"review_status: pass\nreviewer: 模拟独立审稿人\n"
+                      f"audit_sha256: {checksum}\n\n各问结果已核算。")
+    text("rebuttal.md", "# Rebuttal\n\n本轮无分级意见，无需关闭项。\n")
+    workflow("complete", 8)
+    cli(SCRIPTS / "paper.py", root / "paper.md", root / "claims.json", "--out", root / "build")
+    cli(SCRIPTS / "originality.py", root / "build" / "paper.md", "--out", root / "originality.json")
+    text("delivery.md", "模拟样稿。复跑 solve.py。语料和 AIGC 模型未接入该测试。")
+    workflow("complete", 9)
+    state = load(root / "workflow-state.json")
+    assert state["pace"] == "express"
+    assert state["stages"]["9"]["status"] == "complete"
+    assert "model_plan.md" in state["stages"]["5"]["files"]
+    for legacy in ("problem.md", "routes.md", "execution.md", "validation.md", "brief.md"):
+        assert not (root / legacy).exists(), legacy
+
+
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="cumcm-workflow-check-") as folder:
         verify(Path(folder))
+    with TemporaryDirectory(prefix="cumcm-express-check-") as folder:
+        verify_express(Path(folder))
     print("Nine-stage delivery, claim-evidence gate, Rebuttal/second-review closure, "
           "stale evidence, rollback, and partial delivery verified.")
+    print("Express four-artifact workflow and mandatory ablation gate verified.")

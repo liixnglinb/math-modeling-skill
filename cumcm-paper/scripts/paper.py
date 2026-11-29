@@ -39,6 +39,57 @@ LAYOUT_FALLBACK = ASSETS / "layout_lualatex.tex"
 EMPTY_PHRASES = ("显著提升", "大幅改善", "极大提高", "极具鲁棒性", "完美解决", "全面优于",
                  "非常有效", "效果良好", "综上所述", "众所周知")
 
+# ---- 未绑定裸数字扫描（paper.py 与 workflow.py 共用同一套过滤）----
+# 不算漏绑：年份（2026）、章节/图表/公式编号（图 3、5.1 节、（1））、通用数学常数
+# （π≈3.14、g=9.8）、题给/已知设定常量；必须绑定：带结果语境的数值、小数与百分比。
+NUM_TOKEN = re.compile(r"\d+(?:\.\d+)?\s*%?")
+NUMBER_LABEL = re.compile(r"(?:图|表|式|问题|问|第|章|节|版本|Q|v)\s*[（(]?$")
+RESULT_CUE = re.compile(r"(元|万元|kWh|kW|km|kg|小时|分钟|秒|毫秒|误差|耗时|费用|成本|"
+                        r"降幅|提升|节省|节约|准确|覆盖|收益|得分|评分|利润)")
+GIVEN_CUE = re.compile(r"题给|题目|已知|给定|设定|常数|上限|下限|额定")
+MATH_CONSTANTS = {"3.14", "3.1416", "3.14159", "3.1415926", "2.718", "2.71828",
+                  "1.414", "1.41421", "0.618", "1.618", "9.8", "9.81"}
+
+
+def handwritten_numbers(text):
+    """返回疑似未绑定的结果数字 [{value, context}]。
+
+    先去掉 claim 绑定、公式、区间与模糊值，再按语境过滤：
+    编号/年份/常数/题给设定跳过；小数与百分比一律保留；
+    裸整数只有带单位或结果词（费用/误差/降幅……）才算漏绑。
+    """
+    body = CLAIM.sub("", text)
+    body = re.sub(r"\$[^$]*\$|\\\[.*?\\\]", "", body)
+    body = re.sub(r"\d+(?:\.\d+)?\s*%?\s*[–—~\-至到]\s*\d+(?:\.\d+)?\s*%?", "", body)
+    body = re.sub(r"[约±<>≤≥]\s*\d+(?:\.\d+)?\s*%?", "", body)
+    hits = []
+    for match in NUM_TOKEN.finditer(body):
+        raw = match.group().strip()
+        value = raw.rstrip("%").strip()
+        percent = raw.endswith("%")
+        before = body[max(0, match.start() - 10):match.start()]
+        after = body[match.end():match.end() + 10]
+        if NUMBER_LABEL.search(before) or before.endswith(("（", "(")):
+            continue  # 图 3 / 表 2 / 式 (4) / 问题 2 / 第 5 / （1）
+        if before.endswith(("：", ":")) or re.match(r"^\s*[：:]", after):
+            continue  # 时刻 6:00 / 12:00
+        if re.match(r"^\s*(章|节|问|年|月|日|个|分钟时段|时段)", after):
+            continue  # 5.1 节 / 2026 年 / 144 个 / 10 分钟时段（离散设定）
+        if GIVEN_CUE.search(before[-6:]) or re.search(r"取\s*$", before):
+            continue  # 题给波长 450 nm / 已知效率 0.9
+        if not percent and value in MATH_CONSTANTS:
+            continue
+        if not percent and "." not in value:
+            number = int(value)
+            if 1900 <= number <= 2100 and not RESULT_CUE.search(before + after):
+                continue  # 年份
+            if not RESULT_CUE.search(before + after):
+                continue  # 无结果语境的裸整数（计数/编号）不视为漏绑
+        context = body[max(0, match.start() - 12):match.end() + 12].replace("\n", " ").strip()
+        hits.append({"value": raw, "context": context})
+    return hits
+
+
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
@@ -352,15 +403,12 @@ def review_warnings(text, abstract):
     这样扫出来的小数/百分比才是真正手写、没走绑定的数字。
     """
     warnings = []
-    body = re.sub(r"\{\{claim:[^}]+\}\}", "", abstract)
-    body = re.sub(r"\$[^$]*\$|\\\[.*?\\\]", "", body)
-    # 区间（4%–8%）与模糊值（约 5、±3%）本身不是"可绑定的单一结果"，不算手写漏绑。
-    body = re.sub(r"\d+(?:\.\d+)?\s*%?\s*[–—~\-至到]\s*\d+(?:\.\d+)?\s*%?", "", body)
-    body = re.sub(r"[约±<>≤≥]\s*\d+(?:\.\d+)?\s*%?", "", body)
-    handwritten = re.findall(r"\d+\.\d+%?|\d+\s?%", body)
+    handwritten = handwritten_numbers(abstract)
     if handwritten:
-        warnings.append({"type": "abstract_handwritten_number", "examples": handwritten[:8],
-                         "note": "摘要中的小数/百分比疑似手写，关键结果应改为 {{claim:id}} 绑定。"})
+        warnings.append({"type": "abstract_handwritten_number",
+                         "examples": [hit["value"] for hit in handwritten[:8]],
+                         "note": "摘要中的结果数值/百分比疑似手写，关键结果应改为 {{claim:id}} 绑定"
+                                 "（年份、图表编号、常数与题给设定已自动排除）。"})
     phrases = [word for word in EMPTY_PHRASES if word in text]
     if phrases:
         warnings.append({"type": "empty_phrase", "examples": phrases,

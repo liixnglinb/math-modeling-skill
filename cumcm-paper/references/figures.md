@@ -80,6 +80,11 @@ finalize_figure(fig, "figures/demand.pdf", also_png=True)
 
 **为什么禁 matplotlib**：矩形 + 箭头全靠手算坐标，节点一多必叠字、必溢出，改一个词就要重排全图；Graphviz 的自动布局则像代码依赖图，没有国奖稿那种"分层卡片 + 柔和底框"的质感。
 
+**先查路由，再动手**：`env_check.py --json` 的 `flowchart_backend` 项给出唯一路由——
+
+- `flowchart_backend == html`：本机有无头浏览器（Edge/Chrome/Chromium）或 Playwright，走轨道 1。
+- `flowchart_backend == tikz`：**直接 `\input{assets/flowchart_templates/flowchart_tikz.tex}` 填词出图（轨道 2）**。此时**禁止尝试在线安装浏览器/Playwright 依赖**（下载大、易失败、耗光时间预算），也**严禁退回 matplotlib 硬画流程图**——TikZ 模板就是为这种环境准备的，质量不打折。
+
 **轨道 1（首选，国奖感最强）：HTML/CSS → 无头浏览器**
 
 ```text
@@ -100,7 +105,7 @@ Flexbox/Grid 会随文字自动撑开圆角卡片，**从根本上不会有文�
 
 **轨道 2（纯 LaTeX 兜底）：`flowchart_tikz.tex`**
 
-装不上浏览器或要求全矢量时用它。`\input{flowchart_tikz.tex}` 之后只填词、不写样式：
+`flowchart_backend == tikz` 时的**唯一选择**（不是"装不上再想办法"，而是直接用它）；要求全矢量时也可主动选它。`\input{flowchart_tikz.tex}` 之后只填词、不写样式：
 
 ```latex
 \begin{tikzpicture}[node distance=5mm and 8mm]

@@ -4,6 +4,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 from statistics import mean
 import subprocess
@@ -231,6 +232,46 @@ def test_consistency_check(isolated):
     assert {"citation_undefined", "bibliography_orphan"} <= kinds, kinds
 
 
+def test_handwritten_filter(isolated):
+    """裸数字扫描：年份/编号/常数/题给设定不误杀，结果数值与百分比必须捕获。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paper_nums", SCRIPTS / "paper.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    clean = ("2026 年国赛。如图 3 所示，问题 2 中式 (4) 成立；第 5 章见 5.1 节。"
+             "题给波长 450 nm，π 取 3.14，重力加速度 9.8。（1）第一条。"
+             "误差在 4%–8% 之间，约 5 个时段。一天离散为 144 个 10 分钟时段；"
+             "6:00、12:00、18:00 各调整一次；功率上限 5000 kW。")
+    assert mod.handwritten_numbers(clean) == [], mod.handwritten_numbers(clean)
+    dirty = "总费用 580 元，误差 3.2%，平均耗时 12.5 s，节省 63 元，覆盖率 0.9731。"
+    values = {hit["value"].replace(" ", "") for hit in mod.handwritten_numbers(dirty)}
+    assert {"580", "3.2%", "12.5", "63", "0.9731"} <= values, values
+
+
+def test_heading_style_parity():
+    """两份版式头的 subsubsection 必须与 subsection 同字号/字色/对齐（12pt 黑体加粗左对齐）。"""
+    assets = SCRIPTS.parent / "assets"
+    ctex = (assets / "layout.tex").read_text(encoding="utf-8")
+
+    def ctex_format(name):
+        match = re.search(r"(?<!sub)" + name + r"=\{.*?format=\{(.*?)\},", ctex, re.S)
+        assert match, name
+        return match.group(1)
+
+    sub, ssub = ctex_format("subsection"), ctex_format("subsubsection")
+    assert sub == ssub, (sub, ssub)
+    assert "12" in ssub and "heiti" in ssub and "raggedright" in ssub, ssub
+    lua = (assets / "layout_lualatex.tex").read_text(encoding="utf-8")
+    sub_line = next(line for line in lua.splitlines()
+                    if line.startswith(r"\titleformat{\subsection}"))
+    ssub_line = next(line for line in lua.splitlines()
+                     if line.startswith(r"\titleformat{\subsubsection}"))
+    expected = sub_line.replace(r"\subsection", r"\subsubsection")
+    expected = expected.replace(r"\thesubsection", r"\thesubsubsection")
+    assert expected == ssub_line, (expected, ssub_line)
+    assert "12" in ssub_line and "heiti" in ssub_line and r"\centering" not in ssub_line
+
+
 def test_abstract_overflow(isolated):
     """摘要写超了必须被拦住，不能悄悄把关键词挤到第 2 页。"""
     folder = isolated / "overflow"
@@ -336,10 +377,16 @@ def main():
         test_layout_audit(isolated)
         test_quality_gate(isolated)
         test_consistency_check(isolated)
+        test_handwritten_filter(isolated)
+        test_heading_style_parity()
         test_engine_fallback(isolated)
         test_package_whitelist(isolated, opt)
+        env = json.loads(cli(SCRIPTS / "env_check.py", "--json"))
+        backend = next(c for c in env["checks"] if c["name"] == "flowchart_backend")
+        assert backend["detail"].startswith(("html", "tikz")), backend
     print("Two papers reproduced; missing materials, infeasibility, changed numbers and overlap verified.")
     print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
+          "handwritten-number filter, heading parity, flowchart backend, "
           "engine fallback and AI-disclosure whitelist verified.")
 
 

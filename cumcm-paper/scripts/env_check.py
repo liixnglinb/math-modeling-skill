@@ -151,22 +151,34 @@ def build_report():
             dot_version = command_version(str(portable[-1]), args=("-V",))
             os.environ["PATH"] = str(portable[-1].parent) + os.pathsep + os.environ.get("PATH", "")
     add("graphviz", False, dot_version is not None, dot_version or "missing (optional)",
-        "Install Graphviz (https://graphviz.org/download/) for flowcharts/network diagrams; "
-        "otherwise fall back to matplotlib or TikZ.")
+        "Install Graphviz (https://graphviz.org/download/) for network/topology diagrams; "
+        "流程图没有 Graphviz 时用 HTML 模板或 TikZ，禁止 matplotlib 手绘。")
 
     # 流程图首选 HTML/CSS 模板 + 无头浏览器（见 assets/flowchart_templates/）。
-    browser = next((path for path in (
+    browser = os.environ.get("CUMCM_BROWSER") if Path(
+        os.environ.get("CUMCM_BROWSER", "")).is_file() else None
+    browser = browser or next((path for path in (
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-    ) if Path(path).is_file()), None) or shutil.which("msedge") or shutil.which("google-chrome")
+    ) if Path(path).is_file()), None) or shutil.which("msedge") or shutil.which("google-chrome") \
+        or shutil.which("chrome") or shutil.which("chromium")
     add("headless-browser", False, browser is not None,
         browser or "missing (optional，可由 TikZ 兜底)",
         "装 Edge/Chrome 后用 assets/flowchart_templates/render_flowchart.py 出 300 DPI 流程图；"
         "没有浏览器时改用 assets/flowchart_templates/flowchart_tikz.tex。")
+
+    # 流程图渲染路由：html（无头浏览器/Playwright 可用）或 tikz（直接填词兜底）。
+    # 值为 tikz 时禁止在线安装浏览器依赖，也禁止退回 matplotlib 手绘（见 figures.md）。
+    playwright = module_available("playwright")
+    flowchart_backend = "html" if (browser or playwright) else "tikz"
+    add("flowchart_backend", False, True,
+        flowchart_backend + (" (%s)" % (browser or "playwright") if flowchart_backend == "html"
+                             else " (无无头浏览器：直接用 flowchart_tikz.tex 填词出图，勿装依赖)"),
+        "")
 
     if shutil.which("xelatex"):
         ready, detail = xelatex_chinese_ready()
