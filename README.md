@@ -12,9 +12,9 @@
 [![TeX](https://img.shields.io/badge/TeX%20Live-XeLaTeX%20%7C%20LuaLaTeX-008080?style=flat-square&logo=latex&logoColor=white)](#-工具链回退)
 [![CUMCM](https://img.shields.io/badge/CUMCM-本科组-B22222?style=flat-square)](https://www.mcm.edu.cn/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-555?style=flat-square)](#-环境要求)
-[![Workflow](https://img.shields.io/badge/九阶段-strict%20%7C%20express-1F6FEB?style=flat-square)](#-两种节奏)
+[![Workflow](https://img.shields.io/badge/九阶段-strict%20%7C%20express-1F6FEB?style=flat-square)](#️-两种节奏)
 
-[🚀 快速开始](#-快速开始) · [⚖️ 两种节奏](#-两种节奏) · [🛡️ 凭什么可信](#️-它凭什么可信) · [✍️ 写作与图表](#️-写作与图表下限) · [📄 排版约定](#-排版约定) · [🧰 环境要求](#-环境要求)
+[🚀 快速开始](#-快速开始) · [⚖️ 两种节奏](#️-两种节奏) · [🛡️ 凭什么可信](#️-它凭什么可信) · [✍️ 写作与图表](#️-写作与图表下限) · [📄 排版约定](#-排版约定) · [🧰 环境要求](#-环境要求)
 
 </div>
 
