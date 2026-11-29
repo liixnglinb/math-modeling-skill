@@ -13,7 +13,17 @@ python scripts/env_check.py          # 列出每项依赖状态及修复方法
 python scripts/env_check.py --json   # 供 Agent 读取的结构化结果
 ```
 
-需要 Python 3.10+、`PyMuPDF`、Pandoc 与 XeLaTeX（含 CTeX；中文正文字体优先用系统宋体/黑体，否则退回 Fandol，见 writing.md 排版细则）。脚本会实际试编译一份中文文档来确认 XeLaTeX 中文可用，而不只是检查命令存在。求解代码的额外依赖（如 numpy/scipy/matplotlib）按项目需要单独安装。**若 Pandoc/XeLaTeX 暂时装不上，进入降级模式：先交付 Markdown 源稿与结果，跳过 PDF 编译，并在交付说明里记录该限制**，不要因排版阻塞建模主线。
+需要 Python 3.10+、`PyMuPDF`、Pandoc 与一个 LaTeX 引擎（XeLaTeX 首选，LuaLaTeX 可替代；中文正文字体优先用系统宋体/黑体，否则退回 Fandol，见 writing.md 排版细则）。脚本会实际试编译一份中文文档来确认中文可用，而不只是检查命令存在。求解代码的额外依赖（如 numpy/scipy/matplotlib）按项目需要单独安装。
+
+**工具链是一串回退，不是一道门。** 任何一环缺了都先走下一条，只有全部不可用才退回"只交付 Markdown 源稿并记录限制"：
+
+| 环节 | 首选 | 回退 | 再回退 |
+|---|---|---|---|
+| Markdown → LaTeX | `pandoc` | **`.tex` 直通**：直接写带 `{{claim:id}}` 的 `paper.tex`，跑 `paper.py paper.tex claims.json --input-format tex`（跳过 pandoc，绑定与校验照旧） | — |
+| LaTeX → PDF | `xelatex` + `ctexart` | `lualatex` + `ctexart` | `lualatex`/`xelatex` + `article` + `assets/layout_lualatex.tex`（无 ctex） |
+| PDF 校验 | `PyMuPDF`（fitz） | `pdfinfo` + `pdftotext`（poppler） | —（无校验就不算交付） |
+
+`paper.py` 自动探测并选择，`--engine xelatex|lualatex` 可在真机上强制指定；审计 JSON 里的 `engine`、`pdf_backend` 记录本次实际用了哪条链路，交付说明里照抄这两个值即可说明复现条件。
 
 ## 编译与核对
 
@@ -21,7 +31,11 @@ Windows 无 Python 命令时可用 `uv run --python 3.12 python`。从 Skill 根
 
 ```text
 python scripts/paper.py 项目/paper.md 项目/claims.json --out 项目/build
+python scripts/paper.py 项目/paper.tex 项目/claims.json --out 项目/build --input-format tex
+python scripts/paper.py 项目/paper.md 项目/claims.json --out 项目/build --engine lualatex
 ```
+
+`--input-format auto`（默认）按扩展名判断；`.tex` 直通模式下同样要求正文与附录标记各一处，且文件本身是完整 LaTeX 文档（含 `\begin{document}`）。
 
 图表路径相对源稿目录。正文和附录位置必须分别预留独立行 `<!-- cumcm:body -->` 与 `<!-- cumcm:appendix -->`，脚本自动分页。`claims.json` 将每个 `{{claim:编号}}` 绑定到相对路径下的 JSON 结果、JSON Pointer、数值精度及证据。数值主张可复用，单纯推导稿可提供空对象。
 

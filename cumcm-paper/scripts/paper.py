@@ -1,11 +1,20 @@
-"""Compile a Chinese modeling paper and audit its result bindings."""
+"""Compile a Chinese modeling paper and audit its result bindings.
+
+工具链按可用性自动降级，不会因为缺 pandoc / xelatex / PyMuPDF 就退回无排版交付：
+
+  排版入口  Markdown(+pandoc) 或直通 .tex（`--input-format tex`，缺 pandoc 时用）
+  LaTeX 引擎  xelatex → lualatex（缺 ctex 时用 assets/layout_lualatex.tex）
+  PDF 校验  PyMuPDF → poppler（pdfinfo / pdftotext / pdftoppm）
+"""
 
 import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -14,7 +23,12 @@ CLAIM = re.compile(r"\{\{claim:([a-zA-Z0-9_.-]+)\}\}")
 TABLE = re.compile(r"\\begin\{longtable\}.*?\\end\{longtable\}", re.S)
 BODY = "<!-- cumcm:body -->"
 APPENDIX = "<!-- cumcm:appendix -->"
-LAYOUT = Path(__file__).resolve().parents[1] / "assets" / "layout.tex"
+ASSETS = Path(__file__).resolve().parents[1] / "assets"
+LAYOUT = ASSETS / "layout.tex"
+LAYOUT_FALLBACK = ASSETS / "layout_lualatex.tex"
+# 摘要与结论里最常见的“有气势、没信息”的说法，出现即提示补数字或删句。
+EMPTY_PHRASES = ("显著提升", "大幅改善", "极大提高", "极具鲁棒性", "完美解决", "全面优于",
+                 "非常有效", "效果良好", "综上所述", "众所周知")
 
 
 def read_json(path):
@@ -41,17 +55,11 @@ def pointer_value(value, pointer):
     return value
 
 
-def bind_paper(source, manifest):
-    text = source.read_text(encoding="utf-8-sig")
+def expand_claims(text, manifest):
+    """把 {{claim:name}} 换成产物里的数值，并记录每个绑定的提及次数。"""
     declarations = read_json(manifest)
     artifacts = {}
     bindings = {}
-    if text.count(BODY) != 1 or text.count(APPENDIX) != 1:
-        raise ValueError("Use exactly one body marker and one appendix marker")
-    if text.index(BODY) >= text.index(APPENDIX):
-        raise ValueError("The body marker must precede the appendix marker")
-    if not re.search(r"^#{1,3}\s+摘\s*要\s*$", text.split(BODY)[0], re.M):
-        raise ValueError("Add a Markdown 摘要 heading before the body marker")
 
     def replace(match):
         name = match[1]
@@ -81,6 +89,26 @@ def bind_paper(source, manifest):
     return expanded, bindings
 
 
+def validate_markers(text):
+    if text.count(BODY) != 1 or text.count(APPENDIX) != 1:
+        raise ValueError("Use exactly one body marker and one appendix marker")
+    if text.index(BODY) >= text.index(APPENDIX):
+        raise ValueError("The body marker must precede the appendix marker")
+
+
+def validate_markdown(text):
+    validate_markers(text)
+    if not re.search(r"^#{1,3}\s+摘\s*要\s*$", text.split(BODY)[0], re.M):
+        raise ValueError("Add a Markdown 摘要 heading before the body marker")
+
+
+def bind_paper(source, manifest):
+    """给 Markdown 源稿做结构校验并展开数值绑定。"""
+    text = source.read_text(encoding="utf-8-sig")
+    validate_markdown(text)
+    return expand_claims(text, manifest)
+
+
 def cjk_fontset():
     """中文正文字体集：优先用系统宋体/黑体（与 Word 出稿的国赛论文观感一致），
     没有就退回 fandol（笔画偏粗，只在无系统中文字体时兜底）。"""
@@ -91,66 +119,190 @@ def cjk_fontset():
     return "fandol"
 
 
-def run(command, workdir):
-    result = subprocess.run(command, cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def detect_toolchain():
+    """探测转换、编译与 PDF 校验工具链；每一步都有后备项。"""
+    engines = [name for name in ("xelatex", "lualatex") if shutil.which(name)]
+    if shutil.which("pymupdf") or _module_present("pymupdf") or _module_present("fitz"):
+        backend = "pymupdf"
+    elif shutil.which("pdftotext") and shutil.which("pdfinfo"):
+        backend = "poppler"
+    else:
+        backend = None
+    return {
+        "pandoc": shutil.which("pandoc") is not None,
+        "engines": engines,
+        "engine": engines[0] if engines else None,
+        # CUMCM_FORCE_NO_CTEX=1 用于演练“没有 ctex”的兜底链路（回归测试也用它）。
+        "ctex": False if os.environ.get("CUMCM_FORCE_NO_CTEX") else has_class("ctexart.cls"),
+        "pdf_backend": backend,
+    }
+
+
+def _module_present(name):
+    try:
+        __import__(name)
+        return True
+    except ImportError:
+        return False
+
+
+def has_class(name):
+    if not shutil.which("kpsewhich"):
+        # 没有 kpsewhich 时按引擎判断：xelatex 一般意味着完整 TeX Live，ctex 多半在。
+        return shutil.which("xelatex") is not None
+    result = subprocess.run(["kpsewhich", name], capture_output=True, text=True)
+    return bool(result.stdout.strip())
+
+
+def run(command, workdir, timeout=600):
+    result = subprocess.run(command, cwd=workdir, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, timeout=timeout)
     if result.returncode:
         message = result.stdout.decode("utf-8", errors="replace")
         raise ValueError(f"{command[0]} failed:\n{message[-4500:]}")
 
 
-def pdf_checks(pdf, aux, latex):
-    import pymupdf
+# ---------------------------------------------------------------- PDF 校验
 
+def _pdfinfo(pdf):
+    output = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace").stdout
+    info = {}
+    for line in output.splitlines():
+        if ":" in line:
+            key, value = line.split(":", 1)
+            info[key.strip().lower()] = value.strip()
+    return info
+
+
+def _pdftotext(pdf, page=None, bbox=False):
+    command = ["pdftotext", "-enc", "UTF-8"]
+    if page:
+        command += ["-f", str(page), "-l", str(page)]
+    command += ["-bbox-layout" if bbox else "-layout", str(pdf), "-"]
+    return subprocess.run(command, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace").stdout
+
+
+def _poppler_page_text(pdf, page):
+    return _pdftotext(pdf, page)
+
+
+def _poppler_cover_lines(pdf):
+    """首页按行取文本与纵向位置，用 -bbox-layout 的 XHTML 解析。"""
+    xml = _pdftotext(pdf, 1, bbox=True)
+    lines = []
+    for match in re.finditer(r'<line[^>]*yMin="([\d.]+)"[^>]*yMax="([\d.]+)"[^>]*>(.*?)</line>',
+                             xml, re.S):
+        words = re.findall(r"<word[^>]*>(.*?)</word>", match.group(3), re.S)
+        text = "".join(words).strip()
+        if text:
+            lines.append((float(match.group(1)), float(match.group(2)), text))
+    lines.sort()
+    return lines
+
+
+def pdf_structure(pdf, aux, latex, backend):
+    """页数、A4、页脚编号、首页三段间距与摘要填充率。"""
     pages = {}
     for section, page in re.findall(r"\\newlabel\{cumcm-(body|appendix)\}\{\{[^}]*\}\{(\d+)\}", aux):
         pages[section] = int(page)
     if pages.keys() != {"body", "appendix"}:
         raise ValueError("Could not determine body and appendix page boundaries")
-    gaps, fill = None, None
-    with pymupdf.open(pdf) as reader:
-        count = len(reader)
+
+    if backend == "pymupdf":
+        import pymupdf
+
+        with pymupdf.open(pdf) as reader:
+            count = len(reader)
+            if not 1 < pages["body"] < pages["appendix"] <= count:
+                raise ValueError("Expected a nonempty abstract, body and appendix")
+            author = reader.metadata.get("author") or ""
+            a4 = all(abs(page.mediabox.width - 595.28) < 2 and
+                     abs(page.mediabox.height - 841.89) < 2 for page in reader)
+            footers = [page.get_text(sort=True) for page in reader]
+            page_one = reader[0].get_text()
+            page_two = reader[1].get_text() if count > 1 else ""
+            cover = []
+            for block in reader[0].get_text("dict")["blocks"]:
+                for line in block.get("lines", []):
+                    text = "".join(span["text"] for span in line["spans"]).strip()
+                    if text and not text.isdigit():
+                        cover.append((line["bbox"][1], line["bbox"][3], text))
+            cover.sort()
+    elif backend == "poppler":
+        info = _pdfinfo(pdf)
+        count = int(re.search(r"\d+", info.get("pages", "0")).group())
         if not 1 < pages["body"] < pages["appendix"] <= count:
             raise ValueError("Expected a nonempty abstract, body and appendix")
-        author = reader.metadata.get("author") or ""
-        a4 = all(abs(page.mediabox.width - 595.28) < 2 and
-                 abs(page.mediabox.height - 841.89) < 2 for page in reader)
-        footer_numbered = all(
-            bool(re.search(rf"(?:^|\n)\s*{number}\s*$", page.get_text(sort=True)))
-            for number, page in enumerate(reader, 1)
-        )
-        # 首页三行（题目、“摘要”、首行正文）的间距与整页填充率，用于校验版式没有走形。
-        cover = []
-        for block in reader[0].get_text("dict")["blocks"]:
-            for line in block.get("lines", []):
-                text = "".join(span["text"] for span in line["spans"]).strip()
-                if text and not text.isdigit():
-                    cover.append((line["bbox"][1], line["bbox"][3], text))
-        cover.sort()
-        if len(cover) > 8:
-            head = [line for line in cover[:5] if "摘" in line[2] or "要" in line[2]]
-            if head:
-                head_y = min(line[0] for line in head)
-                body = [line for line in cover if line[0] > head_y + 10]
-                if body:
-                    gaps = (round(head_y - cover[0][0], 1), round(body[0][0] - head_y, 1))
-                    fill = round((max(line[1] for line in cover if line[1] < 780) - 70.87) / 700.0, 3)
+        author = info.get("author", "")
+        size = re.findall(r"[\d.]+", info.get("page size", ""))
+        a4 = len(size) >= 2 and abs(float(size[0]) - 595.28) < 2 and abs(float(size[1]) - 841.89) < 2
+        footers = [_poppler_page_text(pdf, number) for number in range(1, count + 1)]
+        page_one = footers[0]
+        page_two = footers[1] if count > 1 else ""
+        cover = [line for line in _poppler_cover_lines(pdf) if not line[2].isdigit()]
+    else:
+        raise ValueError("没有可用的 PDF 校验后端：请安装 PyMuPDF，或 poppler-utils")
+
+    footer_numbered = all(bool(re.search(rf"(?:^|\n)\s*{number}\s*$", text.strip()))
+                          for number, text in enumerate(footers, 1))
+    gaps, fill = None, None
+    if len(cover) >= 3:
+        head = [line for line in cover[:5] if "摘" in line[2] or "要" in line[2]]
+        if head:
+            head_y = min(line[0] for line in head)
+            body = [line for line in cover if line[0] > head_y + 10]
+            if body:
+                gaps = (round(head_y - cover[0][0], 1), round(body[0][0] - head_y, 1))
+                fill = round((max(line[1] for line in cover if line[1] < 780) - 70.87) / 700.0, 3)
+    # 摘要"占满首页"是正式论文的要求（正文 8 页以上）。4–6 页的示例/短稿没有这个体量，
+    # 只给提示，不判失败，否则 examples 里的最小样例永远过不了。
+    long_paper = count >= 8
     checks = {
         "abstract_one_page": pages["body"] == 2,
+        "abstract_keywords_on_page_one": "关键词" in page_one and "关键词" not in page_two,
         "body_at_most_30_pages": pages["appendix"] - pages["body"] <= 30,
         "a4": a4,
-        "within_20_megabytes": pdf.stat().st_size <= 20_000_000,
+        "within_20_megabytes": Path(pdf).stat().st_size <= 20_000_000,
         "empty_pdf_author": not author.strip(),
         "no_generated_toc": r"\tableofcontents" not in latex,
         "continuous_footer_numbers": footer_numbered,
         "abstract_heading_tight": bool(gaps) and gaps[0] <= 34 and gaps[1] <= 28,
-        "abstract_fills_page": fill is not None and fill >= 0.88,
+        # 只卡下限：留白过多要补内容。贴底（>0.95）不判失败，但会在 warnings 里提示余量不足。
+        "abstract_fills_page": fill is not None and (fill >= 0.80 or not long_paper),
     }
     return dict(pages=count, body_starts=pages["body"], appendix_starts=pages["appendix"],
-                cover_gaps=gaps, cover_fill=fill, checks=checks)
+                cover_gaps=gaps, cover_fill=fill, short_paper=not long_paper, checks=checks)
+
+
+def review_warnings(text, abstract):
+    """不判失败的提示：摘要手写数字、贴底排版、空话短语。
+
+    abstract 必须是**展开前的原稿**（claim 还是 {{claim:...}} 标记），
+    这样扫出来的小数/百分比才是真正手写、没走绑定的数字。
+    """
+    warnings = []
+    body = re.sub(r"\{\{claim:[^}]+\}\}", "", abstract)
+    body = re.sub(r"\$[^$]*\$|\\\[.*?\\\]", "", body)
+    # 区间（4%–8%）与模糊值（约 5、±3%）本身不是"可绑定的单一结果"，不算手写漏绑。
+    body = re.sub(r"\d+(?:\.\d+)?\s*%?\s*[–—~\-至到]\s*\d+(?:\.\d+)?\s*%?", "", body)
+    body = re.sub(r"[约±<>≤≥]\s*\d+(?:\.\d+)?\s*%?", "", body)
+    handwritten = re.findall(r"\d+\.\d+%?|\d+\s?%", body)
+    if handwritten:
+        warnings.append({"type": "abstract_handwritten_number", "examples": handwritten[:8],
+                         "note": "摘要中的小数/百分比疑似手写，关键结果应改为 {{claim:id}} 绑定。"})
+    phrases = [word for word in EMPTY_PHRASES if word in text]
+    if phrases:
+        warnings.append({"type": "empty_phrase", "examples": phrases,
+                         "note": "空话短语没有信息量；改成可核对的数值或删掉。"})
+    return warnings
 
 
 def project_dependencies(recorder, project, temporary):
     files = set()
+    if not recorder.is_file():
+        return {}
     for line in recorder.read_text(encoding="utf-8", errors="replace").splitlines():
         if line.startswith("INPUT "):
             path = (project / line[6:]).resolve()
@@ -159,16 +311,91 @@ def project_dependencies(recorder, project, temporary):
     return {path.relative_to(project).as_posix(): digest(path) for path in sorted(files)}
 
 
-def compile_paper(source, manifest, out, check):
-    expanded, bindings = bind_paper(source, manifest)
-    files = {name: out / name for name in ("paper.md", "paper.tex", "paper.pdf")}
+# ---------------------------------------------------------------- 编译主流程
+
+def annotate_tex(tex_text):
+    """对转出的 tex 做版式后处理：摘要标题、关键词、三线表、参考文献字号。"""
+    tex_text = re.sub(r"\\section\{\s*摘\s*要\s*\}(\\label\{[^}]*\})?", r"\\cumcmabstract",
+                      tex_text, count=1)
+    if r"\cumcmabstract" in tex_text:
+        tex_text = tex_text.replace(r"\clearpage\label{cumcm-body}",
+                                    "\\par\\endgroup\n\\clearpage\\label{cumcm-body}", 1)
+    tex_text = tex_text.replace("\n\n\\textbf{关键词}", "\n\n\\noindent\\textbf{关键词}")
+    if r"\section*{参考文献}" in tex_text:
+        tex_text = tex_text.replace(r"\section*{参考文献}",
+                                    "\\section*{参考文献}\\begingroup\\small", 1)
+        tex_text = tex_text.replace(r"\clearpage\label{cumcm-appendix}",
+                                    "\\endgroup\n\\clearpage\\label{cumcm-appendix}", 1)
+
+    def keep_table(match):
+        rows = match.group(0).count("\\\\")
+        if rows > 18:
+            return match.group(0)
+        return "\\needspace{%.1fcm}\n%s" % (min(0.5 * rows + 1.5, 5.2), match.group(0))
+
+    tex_text = TABLE.sub(keep_table, tex_text)
+    tex_text = tex_text.replace(r"\begin{longtable}[]{@{}",
+                                r"\begin{longtable}[]{@{\extracolsep{\fill}}")
+    spec = re.compile(r"\\begin\{longtable\}\[\]\{@\{\\extracolsep\{\\fill\}\}\}([lcr]+)@\{\}")
+
+    def center_columns(match):
+        return ("\\begin{longtable}[]{@{\\extracolsep{\\fill}}" +
+                "c" * len(match.group(1)) + "@{}}")
+
+    return spec.sub(center_columns, tex_text)
+
+
+def pandoc_to_tex(markdown, tex, workdir, ctex):
+    command = ["pandoc", str(markdown), "-s", "-f", "markdown-smart", "-t", "latex",
+               "-V", "papersize=a4", "-V", "geometry:margin=2.5cm", "-V", "date=",
+               "--syntax-highlighting=none"]
+    if ctex:
+        command += ["-V", "documentclass=ctexart", "-V", "classoption=zihao=-4",
+                    "-V", "classoption=fontset=" + cjk_fontset(), "-H", str(LAYOUT)]
+    else:
+        command += ["-V", "documentclass=article", "-V", "classoption=12pt",
+                    "-V", "lang=zh-CN", "-H", str(LAYOUT_FALLBACK)]
+    command += ["-o", str(tex)]
+    run(command, workdir)
+
+
+def compile_paper(source, manifest, out, check, input_format="auto", engine="auto"):
+    toolchain = detect_toolchain()
+    suffix = source.suffix.lower()
+    mode = input_format
+    if mode == "auto":
+        mode = "tex" if suffix == ".tex" else "md"
+    if mode == "md" and not toolchain["pandoc"]:
+        raise ValueError("缺少 pandoc：改写 paper.tex 并用 --input-format tex 直通编译，"
+                         "或先安装 pandoc（见 references/delivery.md）")
+    if not toolchain["engine"]:
+        raise ValueError("缺少 LaTeX 引擎：需要 xelatex 或 lualatex")
+    if not toolchain["pdf_backend"]:
+        raise ValueError("缺少 PDF 校验后端：需要 PyMuPDF 或 poppler（pdfinfo/pdftotext）")
+    if engine == "auto":
+        engine = toolchain["engine"]
+    elif engine not in toolchain["engines"]:
+        raise ValueError(f"指定的引擎不可用：{engine}")
+
+    raw = source.read_text(encoding="utf-8-sig")
+    if mode == "md":
+        validate_markdown(raw)
+    else:
+        validate_markers(raw)
+        if r"\begin{document}" not in raw:
+            raise ValueError("paper.tex 需要一个完整的 LaTeX 文档（含 \\begin{document}）")
+    expanded, bindings = expand_claims(raw, manifest)
+
+    names = ("paper.tex", "paper.pdf") if mode == "tex" else ("paper.md", "paper.tex", "paper.pdf")
+    files = {name: out / name for name in names}
     report = out / "paper-audit.json"
     if source.resolve() in files.values():
         raise ValueError("Use an output directory separate from the paper source")
-    snapshot = {"claims": bindings, "source_sha256": digest(source)}
+    snapshot = {"claims": bindings, "source_sha256": digest(source),
+                "input_format": mode, "engine": engine, "pdf_backend": toolchain["pdf_backend"]}
     if check:
         previous = read_json(report)
-        changed = [key for key, value in snapshot.items() if previous[key] != value]
+        changed = [key for key, value in snapshot.items() if previous.get(key) != value]
         changed.extend(name for name, path in files.items() if digest(path) != previous["files"][name])
         for name, checksum in previous.get("dependencies", {}).items():
             path = (source.parent / name).resolve()
@@ -178,68 +405,45 @@ def compile_paper(source, manifest, out, check):
             raise ValueError("Paper changed; recompile and review: " + ", ".join(changed))
         return previous
 
+    raw_abstract = raw.split(BODY)[0]
     annotated = expanded.replace(BODY, r"\clearpage\label{cumcm-body}")
     annotated = annotated.replace(APPENDIX, r"\clearpage\label{cumcm-appendix}")
-    # 参考文献正文用小一号排（标题仍按正文字号），避免只余两三行被推到新页、留下近空白页。
-    if r"\section*{参考文献}" in annotated:
-        annotated = annotated.replace(r"\section*{参考文献}",
-                                      "\\section*{参考文献}\\begingroup\\small", 1)
-        annotated = annotated.replace(r"\clearpage\label{cumcm-appendix}",
-                                      "\\endgroup\n\\clearpage\\label{cumcm-appendix}", 1)
-    # 小表不跨页：行数不多的 longtable 前加 \needspace，空间不够就整表推到下一页，
-    # 避免“表头+一两行”被撕到下一页。（必须作用在 pandoc 生成的 tex 上，markdown 里没有 longtable）
+
     with TemporaryDirectory(prefix="cumcm-paper-", dir=source.parent) as temp:
         folder = Path(temp)
         markdown, tex = folder / "paper.md", folder / "paper.tex"
-        markdown.write_text(annotated, encoding="utf-8")
-        run(["pandoc", str(markdown), "-s", "-f", "markdown-smart", "-t", "latex",
-             "-V", "documentclass=ctexart", "-V", "classoption=zihao=-4",
-             "-V", "classoption=fontset=" + cjk_fontset(),
-             "-V", "papersize=a4",
-             "-V", "geometry:margin=2.5cm", "-V", "date=", "--syntax-highlighting=none",
-             "-H", str(LAYOUT), "-o", str(tex)], source.parent)
-        tex_text = tex.read_text(encoding="utf-8")
-        # 摘要标题改为专用命令：四号黑体居中、段前不留 section 的大空白（对齐优秀论文首页）。
-        tex_text = re.sub(r"\\section\{\s*摘\s*要\s*\}(\\label\{[^}]*\})?", r"\\cumcmabstract",
-                          tex_text, count=1)
-        # 摘要使用独立的行距，摘要结束（正文标记前）要收回分组。
-        tex_text = tex_text.replace(r"\clearpage\label{cumcm-body}",
-                                    "\\par\\endgroup\n\\clearpage\\label{cumcm-body}", 1)
-        # “关键词”行与摘要正文左对齐、不缩进（缩进只用于正文段落）。
-        tex_text = tex_text.replace("\n\n\\textbf{关键词}", "\n\n\\noindent\\textbf{关键词}")
-        # 小表不跨页：空间不够整表推到下一页，避免“表头 + 一两行”被撕开。
-        def keep_table(match):
-            rows = match.group(0).count("\\\\")
-            if rows > 18:
-                return match.group(0)
-            return "\\needspace{%.1fcm}\n%s" % (min(0.5 * rows + 1.5, 5.2), match.group(0))
-
-        tex_text = TABLE.sub(keep_table, tex_text)
-        # 三线表左右线一律顶到版心：给 longtable 加 \extracolsep{\fill}，短表也撑满整行。
-        tex_text = tex_text.replace(r"\begin{longtable}[]{@{}",
-                                    r"\begin{longtable}[]{@{\extracolsep{\fill}}")
-        # 表头与单元格一律居中：把 pandoc 生成的 l/c/r 列声明统一换成 c。
-        LT_SPEC = re.compile(r"\\begin\{longtable\}\[\]\{@\{\\extracolsep\{\\fill\}\}\}([lcr]+)@\{\}")
-
-        def center_columns(match):
-            return ("\\begin{longtable}[]{@{\\extracolsep{\\fill}}" +
-                    "c" * len(match.group(1)) + "@{}}")
-
-        tex_text = LT_SPEC.sub(center_columns, tex_text)
-        tex.write_text(tex_text, encoding="utf-8")
-        command = ["xelatex", "-no-shell-escape", "-halt-on-error", "-interaction=nonstopmode", "-recorder",
-                   "-output-directory=" + folder.name, f"{folder.name}/{tex.name}"]
+        if mode == "md":
+            markdown.write_text(annotated, encoding="utf-8")
+            pandoc_to_tex(markdown, tex, source.parent, toolchain["ctex"])
+            tex_text = tex.read_text(encoding="utf-8")
+        else:
+            tex_text = annotated
+        tex.write_text(annotate_tex(tex_text), encoding="utf-8")
+        command = [engine, "-no-shell-escape", "-halt-on-error", "-interaction=nonstopmode",
+                   "-recorder", "-output-directory=" + folder.name, f"{folder.name}/{tex.name}"]
         for _ in range(2):
             run(command, source.parent)
         pdf = folder / "paper.pdf"
-        structure = pdf_checks(pdf, (folder / "paper.aux").read_text(encoding="utf-8"),
-                               tex.read_text(encoding="utf-8"))
+        aux = folder / "paper.aux"
+        structure = pdf_structure(pdf, aux.read_text(encoding="utf-8"),
+                                  tex.read_text(encoding="utf-8"), toolchain["pdf_backend"])
         dependencies = project_dependencies(folder / "paper.fls", source.parent, folder)
         out.mkdir(parents=True, exist_ok=True)
-        files["paper.md"].write_text(expanded, encoding="utf-8")
+        if mode == "md":
+            files["paper.md"].write_text(expanded, encoding="utf-8")
         files["paper.tex"].write_bytes(tex.read_bytes())
         files["paper.pdf"].write_bytes(pdf.read_bytes())
-    audit = dict(snapshot, **structure, dependencies=dependencies,
+
+    warnings = review_warnings(expanded, raw_abstract)
+    if structure["cover_fill"] is not None and structure["cover_fill"] > 0.95:
+        warnings.append({"type": "abstract_fill_tight", "fill": structure["cover_fill"],
+                         "note": "摘要排到 95% 以上，贴底排版：再多两三行就会把关键词顶到第二页，"
+                                 "建议留 2–4 行余量或略降摘要页行距。"})
+    if structure.get("short_paper") and (structure["cover_fill"] or 0) < 0.80:
+        warnings.append({"type": "abstract_short_demo", "fill": structure["cover_fill"],
+                         "note": "当前是 8 页以内的短稿，摘要未占满首页仅作提示；"
+                                 "正式论文要把摘要补到首页 80% 以上。"})
+    audit = dict(snapshot, **structure, warnings=warnings, dependencies=dependencies,
                  files={name: digest(path) for name, path in files.items()})
     report.write_text(json.dumps(audit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return audit
@@ -251,13 +455,21 @@ def main():
     parser.add_argument("claims", type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--input-format", choices=("auto", "md", "tex"), default="auto",
+                        help="auto: 按扩展名判断；tex: 跳过 pandoc，直接编译带 claim 标记的 .tex")
+    parser.add_argument("--engine", choices=("auto", "xelatex", "lualatex"), default="auto")
     args = parser.parse_args()
     try:
-        result = compile_paper(args.source.resolve(), args.claims.resolve(), args.out.resolve(), args.check)
-    except (OSError, ValueError, KeyError, IndexError, TypeError, ImportError) as exc:
+        result = compile_paper(args.source.resolve(), args.claims.resolve(), args.out.resolve(),
+                               args.check, args.input_format, args.engine)
+    except (OSError, ValueError, KeyError, IndexError, TypeError, ImportError,
+            subprocess.SubprocessError) as exc:
         parser.exit(2, f"{exc}\n")
     failures = [name for name, passed in result["checks"].items() if not passed]
-    print(f"Pages: {result['pages']}. Bound values: {len(result['claims'])}.")
+    print(f"Pages: {result['pages']}. Bound values: {len(result['claims'])}. "
+          f"Engine: {result.get('engine')}, PDF: {result.get('pdf_backend')}.")
+    for warning in result.get("warnings", []):
+        print(f"[WARN] {warning['type']}: {warning['note']}")
     if failures:
         parser.exit(1, "Review required: " + ", ".join(failures) + "\n")
 

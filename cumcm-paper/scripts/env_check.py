@@ -54,6 +54,35 @@ def xelatex_chinese_ready():
         return False, str(exc)
 
 
+def lualatex_chinese_ready():
+    """lualatex 兜底链路的探针：ctex 可用就试 ctex，否则试 article + layout_lualatex。"""
+    if not shutil.which("lualatex"):
+        return False, "lualatex not found"
+    layout = Path(__file__).resolve().parents[1] / "assets" / "layout_lualatex.tex"
+    try:
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory(prefix="cumcm-env-") as folder:
+            root = Path(folder)
+            if shutil.which("kpsewhich"):
+                probe = subprocess.run(["kpsewhich", "ctexart.cls"], capture_output=True, text=True)
+                ctex = bool(probe.stdout.strip())
+            else:
+                ctex = False
+            if ctex:
+                body = "\\documentclass[UTF8,fontset=fandol]{ctexart}\\begin{document}中文测试\\end{document}\n"
+            else:
+                body = ("\\documentclass[12pt]{article}\\usepackage{geometry}\\input{%s}\n"
+                        "\\begin{document}中文测试\\end{document}\n" % layout.as_posix())
+            (root / "probe.tex").write_text(body, encoding="utf-8")
+            result = subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error",
+                                     "-no-shell-escape", "probe.tex"],
+                                    cwd=root, capture_output=True, timeout=180)
+            return (root / "probe.pdf").is_file(), "ok" if result.returncode == 0 else "compile failed"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+
+
 def build_report():
     checks = []
 
@@ -66,24 +95,51 @@ def build_report():
         "Install Python 3.10+ (https://www.python.org/) or use `uv run --python 3.12 ...`.")
 
     for module, package, purpose in (
-        ("pymupdf", "PyMuPDF", "PDF structure checks and text extraction"),
+        ("pymupdf", "PyMuPDF", "PDF structure checks and text extraction（缺失时用 poppler）"),
         ("numpy", "numpy", "numerical solving in examples"),
         ("scipy", "scipy", "optimization solvers"),
         ("matplotlib", "matplotlib", "figures"),
     ):
         ok = module_available(module)
-        add(module, module == "pymupdf", ok,
+        add(module, False, ok,
             "installed" if ok else "missing",
             f"pip install {package}  # needed for {purpose}")
 
     for command, purpose, fix in (
-        ("pandoc", "Markdown -> LaTeX",
-         "Install Pandoc (https://pandoc.org/installing.html) and ensure it is on PATH."),
-        ("xelatex", "LaTeX -> PDF",
-         "Install TeX Live (https://tug.org/texlive/) with CTeX and Fandol, or MiKTeX with those packages."),
+        ("pandoc", "Markdown -> LaTeX（缺失时改用 .tex 直通模式）",
+         "Install Pandoc (https://pandoc.org/installing.html) and keep it on PATH. "
+         "装不上也可以：直接写 paper.tex，用 `paper.py paper.tex claims.json --input-format tex`。"),
+        ("xelatex", "LaTeX -> PDF（首选引擎）",
+         "Install TeX Live (https://tug.org/texlive/). 没有 xelatex 时脚本自动改用 lualatex。"),
     ):
         version = command_version(command)
-        add(command, True, version is not None, version or "missing", fix)
+        add(command, False, version is not None, version or "missing", fix)
+
+    # 这三项是“链路级”要求：同类工具有一个能用就够。
+    engines = [name for name in ("xelatex", "lualatex") if shutil.which(name)]
+    add("latex-engine", True, bool(engines), ", ".join(engines) or "missing",
+        "至少装一个 LaTeX 引擎（xelatex 或 lualatex），否则无法生成 PDF。")
+    pdf_backend = "pymupdf" if module_available("pymupdf") else (
+        "poppler" if shutil.which("pdftotext") and shutil.which("pdfinfo") else None)
+    add("pdf-check", True, pdf_backend is not None, pdf_backend or "missing",
+        "装 PyMuPDF（pip install pymupdf），或 poppler 的 pdfinfo + pdftotext。")
+
+    lua_version = command_version("lualatex")
+    add("lualatex", False, lua_version is not None, lua_version or "missing (xelatex 的替补引擎)",
+        "装 lualatex（TeX Live 自带）可让缺 xelatex 的机器仍有排版能力。")
+
+    ctex = None
+    if shutil.which("kpsewhich"):
+        probe = subprocess.run(["kpsewhich", "ctexart.cls"], capture_output=True, text=True)
+        ctex = bool(probe.stdout.strip())
+    add("ctex", False, ctex, "ctexart.cls 可用" if ctex else "ctexart.cls 缺失（自动改用 article + layout_lualatex.tex）",
+        "装 ctex 宏包，或接受兜底版式（assets/layout_lualatex.tex）。")
+
+    for tool, purpose in (("pdfinfo", "读取页数/页面尺寸/元数据"),
+                          ("pdftotext", "抽取正文与首页关键词")):
+        add(tool, False, shutil.which(tool) is not None,
+            "present" if shutil.which(tool) else "missing (PyMuPDF 缺失时的 PDF 校验后备)",
+            "安装 poppler-utils（Windows 可用 conda/msys2），或确保 PyMuPDF 可用。")
 
     dot_version = command_version("dot", args=("-V",))
     if dot_version is None:
@@ -103,6 +159,10 @@ def build_report():
         add("xelatex-chinese", True, ready, detail,
             "Chinese compile failed. Ensure CTeX + Fandol are installed; "
             "on MiKTeX enable auto-install, or set fontset=windows/mac as appropriate.")
+    elif shutil.which("lualatex"):
+        ready, detail = lualatex_chinese_ready()
+        add("lualatex-chinese", True, ready, detail,
+            "中文编译失败：装 ctex，或确认系统有宋体/黑体（Windows）或 Noto CJK（Linux）。")
 
     # Optional: only needed for the offline AIGC paragraph signal.
     for module, package in (("torch", "torch"), ("transformers", "transformers")):
@@ -121,8 +181,10 @@ def main():
     required_failed = [c for c in checks if c["required"] and not c["ok"]]
     result = {
         "ready": not required_failed,
-        "degraded_mode": "If pandoc/xelatex are unavailable, deliver the Markdown source and "
-                         "skip PDF compilation; record the limitation in delivery.md.",
+        "degraded_mode": "回退链：缺 pandoc → 写 paper.tex 走 --input-format tex；"
+                         "缺 xelatex → 自动用 lualatex（无 ctex 时用 layout_lualatex.tex）；"
+                         "缺 PyMuPDF → 用 poppler 校验。三类工具全都不可用时才退回"
+                         "“只交付 Markdown 源稿并记录限制”。",
         "checks": checks,
     }
     if args.json:

@@ -28,6 +28,20 @@ ARTIFACTS = {
     8: ("audit.json", "review.md"),
     9: ("build/paper.pdf", "build/paper-audit.json", "originality.json", "delivery.md"),
 }
+# 快跑模式：过程文档合并成一份 brief.md，四个分析阶段共用它；
+# 数值绑定、审计、独立审稿、交付校验一律不放松。
+EXPRESS_ARTIFACTS = {
+    1: ("brief.md",),
+    2: ("brief.md",),
+    3: ("brief.md",),
+    4: ("execution.md",),
+    5: ("validation.md",),
+    6: ("coverage.json", "coverage.md"),
+    7: ("paper.md", "claims.json"),
+    8: ("audit.json", "review.md"),
+    9: ARTIFACTS[9],
+}
+PACES = ("strict", "express")
 CONFIRMATIONS = {
     "route": ("problem.md", "routes.md"),
     "assumptions": ("routes.md", "assumptions.md", "symbols.md", "model.md"),
@@ -126,9 +140,11 @@ class Project:
             path.unlink()
 
     def question_ids(self):
-        ids = QUESTION.findall(self.text("problem.md"))
+        # 快跑模式只有 brief.md，题面与小问清单可以合在里面。
+        name = "problem.md" if self.path("problem.md").is_file() else "brief.md"
+        ids = QUESTION.findall(self.text(name))
         if not ids or len(set(ids)) != len(ids):
-            raise ValueError("problem.md needs unique Q1, Q2, ... Markdown headings")
+            raise ValueError(f"{name} needs unique Q1, Q2, ... Markdown headings")
         return ids
 
     def run_record(self, run_id):
@@ -223,7 +239,8 @@ def question_coverage(project):
     ids = project.question_ids()
     declared = read_json(project.file("coverage.json"))["questions"]
     rows = {}
-    files = {"problem.md", "coverage.json"}
+    source = "problem.md" if project.path("problem.md").is_file() else "brief.md"
+    files = {source, "coverage.json"}
     markdown = ["# 逐问覆盖", ""]
     if not isinstance(declared, list):
         raise ValueError("coverage.json questions must be a list")
@@ -447,6 +464,13 @@ def stage_revision(state, stage):
     return state["stages"].get(str(stage), {}).get("revision")
 
 
+def artifacts_for(state, stage):
+    """该阶段要求的过程文档；快跑模式只认合并档案。"""
+    if state.get("pace") == "express":
+        return EXPRESS_ARTIFACTS[stage]
+    return ARTIFACTS[stage]
+
+
 def stage_statuses(project, state):
     statuses = {}
     for stage in ARTIFACTS:
@@ -509,16 +533,21 @@ def complete(project, state, args):
     partial = args.partial or statuses.get(stage - 1) == "partial"
     if args.partial:
         required_text(args.note, "Partial completion reason (--note)")
-    files = set(ARTIFACTS[stage]) | set(args.watch)
+    files = set(artifacts_for(state, stage)) | set(args.watch)
 
     if stage == 1:
         project.question_ids()
     elif stage in (3, 9):
         gates = ("route", "assumptions") if stage == 3 else ("results",)
-        for gate in gates:
-            if not checkpoints_current(project, state, gate):
-                raise ValueError(f"Missing or outdated human confirmation: {gate}")
-            files.update(CONFIRMATIONS[gate])
+        if state.get("pace") == "express":
+            # 快跑模式不做中途强停顿：三处人工确认后置到成稿后统一复核，
+            # 但审计、独立审稿、交付校验照旧，可信底线不变。
+            print(f"Express 模式：跳过 {', '.join(gates)} 中途确认，定稿后统一复核。")
+        else:
+            for gate in gates:
+                if not checkpoints_current(project, state, gate):
+                    raise ValueError(f"Missing or outdated human confirmation: {gate}")
+                files.update(CONFIRMATIONS[gate])
 
     if stage == 4:
         if args.derivation_only and args.run:
@@ -578,6 +607,9 @@ def build_parser():
     commands = parser.add_subparsers(dest="action", required=True)
     init = commands.add_parser("init")
     init.add_argument("--mode", choices=("training", "contest"), required=True)
+    init.add_argument("--pace", choices=PACES, default=None,
+                      help="strict: 九阶段全套过程文档 + 三处人工确认；"
+                           "express: 过程文档合并为 brief.md、确认后置（默认 training=express, contest=strict）")
     for action in ("status", "coverage", "audit"):
         commands.add_parser(action)
     execute = commands.add_parser("run")
@@ -608,7 +640,8 @@ def main():
     try:
         if args.action == "status":
             state = read_json(project.state_file)
-            result = {"mode": state["mode"], "stages": stage_statuses(project, state),
+            result = {"mode": state["mode"], "pace": state.get("pace", "strict"),
+                      "stages": stage_statuses(project, state),
                       "confirmed": {key: checkpoints_current(project, state, key)
                                     for key in CONFIRMATIONS}}
             print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -636,8 +669,10 @@ def main():
             if args.action == "init":
                 if project.state_file.exists():
                     raise ValueError("A workflow already exists; use status to resume")
-                state = {"mode": args.mode, "stages": {}, "confirmations": {}, "rollbacks": []}
-                print(f"Initialized {args.mode} workflow.")
+                pace = args.pace or "strict"
+                state = {"mode": args.mode, "pace": pace, "stages": {},
+                         "confirmations": {}, "rollbacks": []}
+                print(f"Initialized {args.mode} workflow ({pace} pace).")
             else:
                 state = read_json(project.state_file)
                 if args.action == "confirm":

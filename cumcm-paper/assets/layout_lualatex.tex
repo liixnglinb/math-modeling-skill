@@ -1,0 +1,111 @@
+% 无 ctex 环境下的中文排版头（pandoc article + xelatex/lualatex）
+% 用途：精简 TeX Live、容器或云端没有 ctexart.cls 时的兜底排版，
+% 保证还能出中文 PDF 并接受 paper.py 的全部版式校验。
+% 字体按“系统宋体/黑体 → Noto CJK → Songti SC”顺序探测，全都没有时最后退回 fandol。
+\usepackage{fontspec}
+% pandoc 会带 geometry 选项；这里不再重复给选项，避免 Option clash。
+\usepackage{geometry}
+\usepackage{indentfirst}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{etoolbox}
+\usepackage{needspace}
+
+% --- 中文断行与字体 ---------------------------------------------------------
+% xelatex 走 xeCJK，lualatex 走 luatexja（xeCJK 在 LuaTeX 下会直接报错）。
+\newif\ifcumcmLua
+\ifdefined\directlua\cumcmLuatrue\fi
+\ifcumcmLua
+  \IfFileExists{luatexja-fontspec.sty}{%
+    \usepackage{luatexja-fontspec}%
+    \IfFontExistsTF{SimSun}{%
+      \setmainjfont[AutoFakeBold=2.2]{SimSun}\setsansjfont{SimHei}%
+    }{%
+      \IfFontExistsTF{Noto Serif CJK SC}{%
+        \setmainjfont[AutoFakeBold=2.2]{Noto Serif CJK SC}\setsansjfont{Noto Sans CJK SC}%
+      }{%
+        \setmainjfont{FandolSong-Regular}\setsansjfont{FandolHei-Regular}%
+      }%
+    }%
+  }{}%
+\else
+  \IfFileExists{xeCJK.sty}{%
+    \usepackage{xeCJK}%
+    \IfFontExistsTF{SimSun}{%
+      \setCJKmainfont[AutoFakeBold=2.2]{SimSun}%
+      \setCJKsansfont{SimHei}%
+      \setCJKmonofont{FangSong}%
+    }{%
+      \IfFontExistsTF{Noto Serif CJK SC}{%
+        \setCJKmainfont[AutoFakeBold=2.2]{Noto Serif CJK SC}%
+        \setCJKsansfont{Noto Sans CJK SC}%
+        \setCJKmonofont{Noto Sans Mono CJK SC}%
+      }{%
+        \IfFontExistsTF{Songti SC}{%
+          \setCJKmainfont[AutoFakeBold=2.2]{Songti SC}%
+          \setCJKsansfont{Heiti SC}%
+        }{%
+          \setCJKmainfont[AutoFakeBold=2.2]{FandolSong-Regular}%
+          \setCJKsansfont{FandolHei-Regular}%
+        }%
+      }%
+    }%
+    \xeCJKsetup{CJKspace=true}%
+  }{%
+    \IfFileExists{chinese.ldf}{%
+      \usepackage{babel}%
+      \babelprovide[import, main]{chinese}%
+      \IfFontExistsTF{Noto Serif CJK SC}{%
+        \babelfont{rm}{Noto Serif CJK SC}\babelfont{sf}{Noto Sans CJK SC}%
+      }{%
+        \IfFontExistsTF{SimSun}{%
+          \babelfont{rm}{SimSun}\babelfont{sf}{SimHei}%
+        }{%
+          \babelfont{rm}{Songti SC}\babelfont{sf}{Heiti SC}%
+        }%
+      }%
+    }{}%
+  }%
+\fi
+
+% --- 版面参数（与 layout.tex 对齐）------------------------------------------
+\usepackage{etoolbox}
+\linespread{1.2}
+\setlength{\parskip}{0pt}
+\setlength{\parindent}{2em}
+\setlength{\tabcolsep}{7pt}
+\setlength{\LTleft}{0pt}
+\setlength{\LTright}{0pt}
+\AtBeginEnvironment{longtable}{\small\renewcommand{\arraystretch}{1.05}}
+\captionsetup{font={small,bf},labelsep=quad,singlelinecheck=true,skip=6pt}
+\captionsetup[table]{position=above}
+\floatplacement{figure}{H}
+
+% --- 标题层级：一级居中加粗、二级三级左对齐 --------------------------------
+\usepackage{titlesec}
+\titleformat{\section}{\centering\bfseries\large}{\thesection}{1em}{}
+\titleformat{\subsection}{\bfseries\normalsize}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\bfseries\normalsize}{\thesubsubsection}{1em}{}
+\titlespacing{\section}{0pt}{1.9ex}{2.0ex}
+\titlespacing{\subsection}{0pt}{1.2ex}{0.9ex}
+\titlespacing{\subsubsection}{0pt}{1.0ex}{0.8ex}
+
+% --- 摘要标题与关键词（与 ctex 版同一套命令名，后处理脚本无需分支）--------
+\newcommand{\cumcmabstract}{%
+  \par\nobreak
+  \vspace{0.1\baselineskip}%
+  {\centering{\fontsize{14}{17}\selectfont\bfseries 摘\hspace{0.5em}要\par}}%
+  \vspace{0.05em}%
+  \begingroup\linespread{1.31}\selectfont}
+
+% pandoc 的 article 模板默认把标题压得很低、留白很大；这里改成与 ctex 版一致的
+% “贴版心顶 + 与摘要只隔 0.7 行”，否则摘要会多占两行、被顶到第二页。
+\makeatletter
+\renewcommand{\maketitle}{%
+  \vspace*{-1.6em}%
+  {\centering{\fontsize{16}{19}\selectfont\bfseries\@title\par}}%
+  \vspace{0.45em}%
+  \par}
+\makeatother

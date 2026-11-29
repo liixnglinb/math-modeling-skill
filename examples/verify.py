@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 from statistics import mean
@@ -52,6 +53,52 @@ def reproduce(project, name, input_name):
     assert all(report["checks"].values())
     assert report["body_starts"] == 2 < report["appendix_starts"]
     return folder, command
+
+
+def test_abstract_overflow(isolated):
+    """摘要写超了必须被拦住，不能悄悄把关键词挤到第 2 页。"""
+    folder = isolated / "overflow"
+    shutil.copytree(EXAMPLES / "optimization", folder, ignore=shutil.ignore_patterns("build", "*.pdf"))
+    paper = folder / "paper.md"
+    text = paper.read_text(encoding="utf-8")
+    filler = "本研究进一步说明了该结论在更多场景下的适用性，并补充了必要的讨论与对比。" * 70
+    assert "\n<!-- cumcm:body -->" in text
+    text = text.replace("\n<!-- cumcm:body -->", "\n\n" + filler + "\n\n<!-- cumcm:body -->", 1)
+    paper.write_text(text, encoding="utf-8")
+    output = cli(SCRIPTS / "paper.py", paper, folder / "claims.json",
+                 "--out", folder / "build", expected=1, contains="Review required")
+    assert "abstract_one_page" in output or "abstract_keywords_on_page_one" in output, output
+
+
+def test_engine_fallback(isolated):
+    """无 ctex 时自动切到 lualatex + layout_lualatex.tex，仍要编译并跑完所有检查。"""
+    if not shutil.which("lualatex"):
+        print("skip engine fallback: lualatex not installed")
+        return
+    folder = isolated / "fallback"
+    shutil.copytree(EXAMPLES / "optimization", folder, ignore=shutil.ignore_patterns("build", "*.pdf"))
+    env = dict(os.environ, CUMCM_FORCE_NO_CTEX="1")
+    proc = subprocess.run([sys.executable, "-X", "utf8", str(SCRIPTS / "paper.py"),
+                           str(folder / "paper.md"), str(folder / "claims.json"),
+                           "--out", str(folder / "build"), "--engine", "lualatex"],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    report = load(folder / "build" / "paper-audit.json")
+    assert report["engine"] == "lualatex", report.get("engine")
+    assert report["pdf_backend"] in {"pymupdf", "poppler"}, report.get("pdf_backend")
+    assert all(report["checks"].values()), report["checks"]
+
+
+def test_package_whitelist(isolated, project):
+    """放行官方 AI 披露文件，仍然拦住文件名/注释里的 AI 字眼。"""
+    (project / "AI工具使用详情.pdf").write_bytes(b"%PDF-1.4\n% disclosure\n%%EOF\n")
+    (project / "solver_gpt.py").write_text("# generated with gpt\nprint(1)\n", encoding="utf-8")
+    desktop = isolated / "desktop"
+    cli(SCRIPTS / "package.py", project, "--desktop", desktop)
+    report = json.loads((desktop / "建模过程存档" / "提交自检报告.json").read_text(encoding="utf-8"))
+    where = [item.get("where", "") for item in report["findings"]]
+    assert any("solver_gpt.py" in item for item in where), where
+    assert not any("AI工具使用详情.pdf" in item for item in where), where
 
 
 def main():
@@ -108,7 +155,12 @@ def main():
         assert pdf_overlap["pdf_pages_without_extractable_text"] == []
         assert any("做四步预测" in hit["shared_normalized_excerpt"]
                    for hit in pdf_overlap["corpus_matches"])
+
+        test_abstract_overflow(isolated)
+        test_engine_fallback(isolated)
+        test_package_whitelist(isolated, opt)
     print("Two papers reproduced; missing materials, infeasibility, changed numbers and overlap verified.")
+    print("Abstract overflow, engine fallback and AI-disclosure whitelist verified.")
 
 
 if __name__ == "__main__":

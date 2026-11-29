@@ -16,7 +16,7 @@
 
 ## 使用命令
 
-启动项目前先运行 `python scripts/env_check.py` 做环境自检，让 Agent 提前解决依赖问题（见 [交付](delivery.md)）；编译环境暂缺时可用降级模式先交付 Markdown。
+启动项目前先运行 `python scripts/env_check.py` 做环境自检，让 Agent 提前解决依赖问题（见 [交付](delivery.md)）。工具栏会用回退链，不必因为缺一个工具就退回纯 Markdown：缺 pandoc 就写 `paper.tex` 走 `--input-format tex`，缺 xelatex 自动用 lualatex，缺 PyMuPDF 用 poppler 校验。
 
 ```text
 python scripts/workflow.py --root 项目 init --mode training
@@ -33,6 +33,24 @@ python scripts/workflow.py --root 项目 confirm results --record "记录团队�
 ```
 
 `init --mode contest` 用于正式参赛辅助项目。`complete N` 保存指定阶段的文件指纹；必要时用可重复的 `--watch 文件` 一起记录实际依赖。例如阶段 1 记录原题，阶段 2 记录附件，阶段 5 记录验证代码或中间结果。状态保存在 `workflow-state.json`，接手时先运行 `status`。人工确认同时绑定被确认文件，修改后需要重新核对。正式赛期按规则由参赛队主导、确认并逐项人工核验核心内容。
+
+### 节奏参数 `--pace`（默认 strict）
+
+| | `strict` | `express` |
+|---|---|---|
+| 启动 | `init --mode contest`（或 `--pace strict`） | `init --mode training --pace express` |
+| 阶段 1–3 产物 | `problem.md`、`data.md`、`routes.md` + `assumptions.md` + `symbols.md` + `model.md` | 合并为一份 `brief.md`（题面、小问清单、数据体检、路线、假设符号都在里面） |
+| 确认门 | 阶段 3 前必须 `confirm route` + `confirm assumptions`，阶段 9 前 `confirm results` | 跳过中途确认，成稿后统一复核（`status` 里仍能看出哪些门没过） |
+| 阶段 4 起 | 同左 | 同左，不放松 |
+
+快跑模式只合并过程文档、后置人工确认；`complete 4/5` 的运行证据、阶段 6 的逐问覆盖、阶段 7 的数值绑定、阶段 8 的审计与独立审稿、阶段 9 的交付校验，一律与 strict 相同。缺 `brief.md` 里的小问清单时 `complete 1` 直接报错。
+
+```text
+python scripts/workflow.py --root 项目 init --mode training --pace express
+python scripts/workflow.py --root 项目 complete 1     # 认 brief.md
+python scripts/workflow.py --root 项目 complete 2     # 同一个 brief.md
+python scripts/workflow.py --root 项目 complete 3     # 不再阻塞在 route/assumptions
+```
 
 每次 `run` 使用新的 ID，记录真正运行的命令、输入/输出指纹、返回码和 `logs/` 下的日志。声明的结果文件应由本次运行重新生成。若已有旧输出，脚本先保留旧版，运行失败时恢复原文件并归档已写出的失败结果。求解正确性仍用独立验证证明。分阶段或多问可以登记多次运行，`complete 4` 可重复传 `--run`。无程序的完整推导用 `complete 4 --derivation-only`，在 `execution.md` 写清推导文件和核算方法。数据暂缺或失败时，从求解或验证阶段起可用 `--partial --note 原因` 记录部分完成，并在逐问表里逐项注明原因。部分状态会延续到交付，恢复后重新验收相关阶段。确认最终结果前先用 `complete 8` 登记独立审稿。
 

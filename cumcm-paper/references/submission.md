@@ -48,6 +48,7 @@
 - **支撑材料**：`支撑材料.zip`。
 - **支撑材料内部文件**：按内容起清晰、简短、专业的名字，如 `主程序.py`、`问题二求解.py`、`清洗后数据.csv`、`灵敏度分析.pdf`、`结果汇总.json`。
 - **不要 AI 化命名**：文件名、文件夹名、代码注释里**不要出现** `AI`、`GPT`、`ChatGPT`、`Claude`、`Copilot`、`生成`、`assistant`、`output_v1`、`final_最终版_真的最终` 这类字眼或版本号堆砌。
+- **白名单（只放官方强制披露的这两个文件名）**：`AI工具使用详情.pdf`、`ai-use-log.md`。扫描时只对这两个名字放行，其他任何文件名、代码注释、PDF 的 Author/Creator/Producer/Title 字段照旧拦截 `AI|GPT|Claude|OpenAI|final|最终版`（`package.py` 已内置 `AI_DISCLOSURE_WHITELIST` 与元数据扫描）。
 - **不要身份信息**：任何文件名、文件夹名、文档属性里**不得出现**姓名、学校、赛区、队号关联信息。
 
 ## 四、匿名清查（逐项过）

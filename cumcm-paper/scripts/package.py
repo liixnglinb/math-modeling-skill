@@ -27,13 +27,24 @@ AI_WORDING = re.compile(
     r"豆包|doubao|文心一言|通义千问|cursor|as an ai|large language model|"
     r"作为一个(?:ai|语言模型)|由人工智能生成|本文由ai", re.I)
 # Official, mandated wording that must NOT be treated as a leak.
-OFFICIAL_AI = re.compile(r"AI工具使用(声明|详情)|AI 工具使用(声明|详情)")
+OFFICIAL_AI = re.compile(r"AI\s*工具使用(声明|详情|说明|记录|情况)|AI\s*使用(声明|详情|说明)")
+# Files the rules explicitly require us to submit: their names/labels may legitimately say "AI".
+AI_DISCLOSURE_WHITELIST = {"AI工具使用详情.pdf", "ai-use-log.md"}
 TEXT_SUFFIX = {".py", ".md", ".txt", ".csv", ".json", ".tex", ".dot"}
+META_FIELDS = ("author", "creator", "producer", "title", "subject", "keywords")
+# 裸缩写单独查：AI 只认大写（代码里的变量 ai 不算），gpt 大小写都算（solver_gpt.py 就是痕迹）。
+AI_BARE = re.compile(r"(?<![A-Za-z])AI(?![A-Za-z])")
+GPT_BARE = re.compile(r"(?<![A-Za-z])gpt(?![A-Za-z])", re.I)
+
+
+def ai_matches(text):
+    """AI 痕迹的全部命中：工具名（忽略大小写）+ 裸 AI + 裸 gpt。"""
+    return [*AI_WORDING.finditer(text), *AI_BARE.finditer(text), *GPT_BARE.finditer(text)]
 
 
 def scan_text(text, identity):
     hits = []
-    for match in AI_WORDING.finditer(text):
+    for match in ai_matches(text):
         line_start = text.rfind("\n", 0, match.start())
         line = text[line_start:match.end() + 40]
         if OFFICIAL_AI.search(line):
@@ -121,11 +132,27 @@ def main():
         findings.append(("anonymity", "PDF author 元数据", meta["author"]))
     for kind, value, ctx in scan_text(text, identity):
         findings.append((kind, "参赛论文.pdf", ctx))
+    # 元数据也要查：Creator/Producer 里常留下工具名或“最终版”字样。
+    for field in META_FIELDS:
+        value = (meta.get(field) or "").strip()
+        if not value or field == "author":
+            continue
+        hit = ai_matches(value) or re.search(r"final|最终版|最终稿", value, re.I)
+        if hit:
+            findings.append(("metadata", f"PDF {field}", value[:80]))
     if not OFFICIAL_AI.search(text):
         findings.append(("review", "AI 使用声明", "论文参考文献前未找到 AI 工具使用声明，请按当届规则补上"))
 
+    # 文件名也要查（官方要求的 AI 披露文件走白名单）。
+    for path in [submit_paper, zip_path, *support_files]:
+        if path.name in AI_DISCLOSURE_WHITELIST:
+            continue
+        hit = ai_matches(path.name) or re.search(r"final|最终版|最终稿", path.name, re.I)
+        if hit:
+            findings.append(("filename", str(path.name), "文件名带 AI/最终版 等字样，提交前改名"))
+
     for f in support_files:
-        if f.suffix.lower() in TEXT_SUFFIX:
+        if f.suffix.lower() in TEXT_SUFFIX and f.name not in AI_DISCLOSURE_WHITELIST:
             content = f.read_text(encoding="utf-8", errors="replace")
             for kind, value, ctx in scan_text(content, identity):
                 findings.append((kind, f"支撑材料/{f.name}", ctx))

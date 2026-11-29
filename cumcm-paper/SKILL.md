@@ -31,7 +31,7 @@ description: 专用于全国大学生数学建模竞赛（CUMCM、数模国赛�
 | **最后 提交打包** | `references/submission.md` | 提交内容、命名规则、MD5 流程、匿名与 AI 痕迹清查、桌面两个文件夹 |
 | **按需**（特定方法/工具选型） | `references/upstream.md` | GitHub 单项模块参考 |
 
-脚本：`scripts/env_check.py`（环境自检）、`workflow.py`（流程状态机+审计）、`paper.py`（编译+数值绑定）、`originality.py`（本地检查）、`package.py`（桌面打包+提交自检）。绘图样式模板：`assets/plot_style.py`。
+脚本：`scripts/env_check.py`（环境自检，含工具链回退探测）、`workflow.py`（流程状态机+审计）、`paper.py`（编译+数值绑定+版式校验）、`originality.py`（本地检查）、`package.py`（桌面打包+提交自检）。绘图样式模板：`assets/plot_style.py`；无 ctex 环境的兜底排版头：`assets/layout_lualatex.tex`。
 
 ## 适用赛题
 
@@ -44,6 +44,19 @@ description: 专用于全国大学生数学建模竞赛（CUMCM、数模国赛�
 - **审稿**：按严重度和小问、页码或证据编号定位问题。材料齐备时复跑首要结论。仅收到论文时照常审阅，计算结果注明待复现。
 
 明确为往题或模拟题时直接按训练处理。疑似正在比赛且用途不明时先清点材料并核实比赛状态。正式参赛材料在本地处理，使用当届规则允许的资料。
+
+### 两种节奏：严格模式 / 快跑模式
+
+九阶段是骨架，不是仪式。先选节奏，再决定要写多少过程文档：
+
+| 维度 | `strict`（正式赛期、深度打磨） | `express`（赛后复盘、快速端到端） |
+|---|---|---|
+| 启动命令 | `workflow.py init --mode contest --pace strict` | `workflow.py init --mode training --pace express` |
+| 过程文档 | 九阶段各自成文（problem/data/routes/assumptions/symbols/model/execution/validation…） | 前四步合并成一份 `brief.md`（题面+数据体检+路线+假设符号） |
+| 人工确认 | 保留三处停顿：路线、假设与模型、最终结果 | 后置到成稿后统一复核，中途只在缺件或冲突时提问 |
+| 可信底线 | 数值绑定、基线对比、版式硬校验、匿名审计、独立审稿 | **完全一致，一项不放松** |
+
+快跑不是"降标准"，只是"少写中间文档"。缺 `brief.md` 里的小问清单、缺 `claims.json` 的数值绑定、缺审计与审稿，照样卡住。
 
 ## 从赛题到论文（九阶段 + 提交打包）
 
