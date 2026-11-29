@@ -52,6 +52,14 @@ python verify_workflow.py
 - **独立审稿**：`review.md` 规定用隔离子 Agent 复核，最高优先级是"审题与路线有没有选偏"，而不是措辞。
 - **拼版硬校验**：A4、正文 ≤ 30 页、摘要单独一页且"关键词"不越页、页脚连续、PDF 无作者信息、体积 ≤ 20 MB，以及首页标题／"摘要"／正文的三段间距和摘要页填充率（目标 85%–92%，下限 80%，>95% 提示贴底），全部脚本化检查。
 - **提交红线**：匿名、AI 使用声明、MD5 一致、支撑材料与附件清单，见 `references/submission.md`。
+- **内容门禁**：`scripts/quality_gate.py` 把"分析要深、图表要讲"变成可拦截的检查——空话无数字（`empty_claim_words`）、连续堆公式（`formula_wall`）、图表段落不足 100 字（`figure_no_discussion`）、问题分析里出现公式（`analysis_has_formula`）。编译与 `--check` 都会顺带跑一遍。
+
+## 写作与图表下限
+
+- **小问五段式**：物理/决策本质转化 → 模型选型与路线权衡（必须给出朴素方法的失效反例）→ 模型建立（公式三明治：前有引入、后有符号与边界）→ 求解机制与计算代价 → 结果三层解读（数据锚点 / 机理归因 / 决策启示，≥120 字）。
+- **问题分析**：禁公式、禁复述，固定"总领主线 + 逐问四要素 + 结尾图 2"。
+- **图表**：按"任务→组合图型"查表（对比=箱线+散点｜误差棒，寻优=热力+等高线+星标，灵敏度=置信带+推荐线）；每张数据图必须有主数据层、参照层、洞察标注层；图例 ≥3 条自动移到图外底部。
+- **流程图**：禁止 matplotlib 手绘坐标，用 `assets/flowchart_templates/tech_roadmap_template.html`（Flexbox 自动撑开卡片，`render_flowchart.py` 出 300 DPI PNG）或 `flowchart_tikz.tex`（纯 LaTeX 兜底）。
 
 ## 排版约定
 
@@ -61,7 +69,7 @@ python verify_workflow.py
 
 ## 环境要求
 
-Python 3.10+ 是硬性要求；排版与校验走回退链，**任意一条能通即可**：Pandoc 或手写 `.tex`、XeLaTeX 或 LuaLaTeX（CTeX 可选）、PyMuPDF 或 poppler。求解代码按题目另装 numpy / scipy / matplotlib 等。详见 `cumcm-paper/references/delivery.md`。
+Python 3.10+ 是硬性要求；排版与校验走回退链，**任意一条能通即可**：Pandoc 或手写 `.tex`、XeLaTeX 或 LuaLaTeX（CTeX 可选）、PyMuPDF 或 poppler。流程图优先用 HTML/CSS 模板，需要本机有 Edge/Chrome（无头渲染），没有就用 TikZ 兜底。求解代码按题目另装 numpy / scipy / matplotlib 等。详见 `cumcm-paper/references/delivery.md`。
 
 ## 免责说明
 

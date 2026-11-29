@@ -18,6 +18,11 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+try:  # 同目录脚本；被当包导入时也不至于中断
+    import quality_gate
+except ImportError:  # pragma: no cover
+    quality_gate = None
+
 
 CLAIM = re.compile(r"\{\{claim:([a-zA-Z0-9_.-]+)\}\}")
 TABLE = re.compile(r"\\begin\{longtable\}.*?\\end\{longtable\}", re.S)
@@ -523,6 +528,13 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
                 changed.append(name)
         if changed:
             raise ValueError("Paper changed; recompile and review: " + ", ".join(changed))
+        if quality_gate is not None:
+            # --check 也跑一遍内容门禁：只提示，不改缓存报告；同类旧告警先剔掉再补新的。
+            gate = quality_gate.check(raw if mode == "md" else None,
+                                      files["paper.tex"].read_text(encoding="utf-8"))
+            kept = [item for item in previous.get("warnings", [])
+                    if item.get("type") not in quality_gate.GATE_TYPES]
+            previous = dict(previous, warnings=kept + gate)
         return previous
 
     raw_abstract = raw.split(BODY)[0]
@@ -556,6 +568,10 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
 
     warnings = review_warnings(expanded, raw_abstract)
     warnings.extend(layout_warnings(files["paper.tex"].read_text(encoding="utf-8"), raw_abstract))
+    if quality_gate is not None:
+        warnings.extend(quality_gate.check(
+            raw if mode == "md" else None,
+            files["paper.tex"].read_text(encoding="utf-8")))
     if structure["cover_fill"] is not None and structure["cover_fill"] > 0.95:
         warnings.append({"type": "abstract_fill_tight", "fill": structure["cover_fill"],
                          "note": "摘要排到 95% 以上，贴底排版：再多两三行就会把关键词顶到第二页，"

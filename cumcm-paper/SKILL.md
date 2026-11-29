@@ -23,15 +23,15 @@ description: 专用于全国大学生数学建模竞赛（CUMCM、数模国赛�
 | **启动前** | `references/delivery.md` 的"环境自检"节 | 跑 `env_check.py`，提前解决依赖 |
 | **流程骨架**（9 阶段怎么流转） | `references/workflow.md` | 每阶段输入/产物/验收、命令、回退 |
 | **阶段 1–3 审题·数据·建模** | `references/modeling.md` | 审题审核点、数据体检、路线阶梯、路线审核点、小规模试算、模型定型、按题型验证 |
-| **阶段 7 写作** | `references/writing.md` | 摘要、问题分析、符号、模型、求解、评价各模块硬规范 + **版式（中文编号三级标题、缩进、符号表、三线表）** + 公式 + 反 AI 腔 + 文献 |
+| **阶段 7 写作** | `references/writing.md` | 摘要、**问题分析硬性契约**、**小问五段式骨架（公式三明治 + 图表三句解读法）**、版式（中文编号三级标题/缩进/符号表/三线表）、模型评价分条、反 AI 腔、**三组正反例锚点**、文献 |
 | **阶段 7 对标**（可选，想冲高分时） | `references/benchmark.md` | 逐节拆解公开优秀论文、章内五节骨架、八个深度动作、差异清单模板、对标红线 |
-| **阶段 7 图表** | `references/figures.md` | 图表工具选择（matplotlib/Graphviz/TikZ）、**图 1 场景示意图 + 图 2 技术路线图**、图例防压线与表格防挤压、制作与排版规范、自查清单 |
+| **阶段 7 图表** | `references/figures.md` | **任务→组合图型映射表**、**三层信息密度**、数据图（plot_style 新 API）、**流程图 HTML/CSS 模板（禁 matplotlib 手绘）**、图 1/图 2 必备图、图例防压线与表格防挤压、自查清单 |
 | **阶段 8 审稿** | `references/review.md` | 隔离子 Agent 独立审稿、审查维度、回修 |
 | **阶段 9 交付** | `references/delivery.md`、`references/originality.md` | 编译 PDF、数值绑定、无意重复检查 |
 | **最后 提交打包** | `references/submission.md` | 提交内容、命名规则、MD5 流程、匿名与 AI 痕迹清查、桌面两个文件夹 |
 | **按需**（特定方法/工具选型） | `references/upstream.md` | GitHub 单项模块参考 |
 
-脚本：`scripts/env_check.py`（环境自检，含工具链回退探测）、`workflow.py`（流程状态机+审计）、`paper.py`（编译+数值绑定+版式校验）、`originality.py`（本地检查）、`package.py`（桌面打包+提交自检）。绘图样式模板：`assets/plot_style.py`；无 ctex 环境的兜底排版头：`assets/layout_lualatex.tex`。
+脚本：`scripts/env_check.py`（环境自检，含工具链回退与浏览器探测）、`workflow.py`（流程状态机+审计）、`paper.py`（编译+数值绑定+版式校验+内容门禁）、`quality_gate.py`（正文内容门禁：空话无数字、公式墙、图表缺解读、问题分析带公式）、`originality.py`（本地检查）、`package.py`（桌面打包+提交自检）。绘图样式：`assets/plot_style.py`（`setup_pub_style` / `place_clean_legend` / `annotate_peak` / `finalize_figure`）；流程图模板：`assets/flowchart_templates/`（`tech_roadmap_template.html` + `render_flowchart.py` → 300 DPI PNG，`flowchart_tikz.tex` 纯 LaTeX 兜底）；无 ctex 环境的兜底排版头：`assets/layout_lualatex.tex`。
 
 ## 适用赛题
 

@@ -106,6 +106,54 @@ def test_layout_audit(isolated):
     assert "".join(word[4] for word in head).startswith("一、问题重述"), head
 
 
+def test_quality_gate(isolated):
+    """内容门禁四条：空话无数字、连续公式墙、图表缺解读、问题分析带公式。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gate", SCRIPTS / "quality_gate.py")
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+
+    prose = (
+        "# 问题分析\n\n本题情况复杂，需要深入分析。\n\n"
+        "# 模型建立\n\n"
+        "本文方法显著提升了求解效率，效果良好。\n\n"
+        "$$x=1$$\n$$y=2$$\n$$z=3$$\n\n"
+        "如图 3 所示，效果很好。\n"
+    )
+    kinds = {item["type"] for item in gate.check(markdown=prose)}
+    assert "empty_claim_words" in kinds, kinds
+    assert "figure_no_discussion" in kinds, kinds
+
+    formula_only = (
+        "# 问题分析\n\n这一章本该只讲思路，却直接摆了三个公式：\n\n"
+        "\\begin{equation}a=1\\end{equation}\n"
+        "\\begin{equation}b=2\\end{equation}\n"
+        "\\begin{equation}c=3\\end{equation}\n"
+    )
+    kinds = {item["type"] for item in gate.check(markdown=formula_only)}
+    assert "formula_wall" in kinds, kinds
+    assert "analysis_has_formula" in kinds, kinds
+
+    clean = (
+        "# 问题分析\n\n总领主线一句话，逐问拆解四要素。\n\n# 模型建立\n\n"
+        "由功率平衡可得：\n\n\\begin{equation}a=1\\end{equation}\n\n"
+        "其中 $a$ 为购电功率（kW），当容量取尽时约束自动变为等式。再看下一层：\n\n"
+        "\\begin{equation}b=2\\end{equation}\n\n"
+        "这里 $b$ 为放电功率（kW），与 $a$ 通过效率耦合，效率取 0.9。\n\n"
+        "如图 3 所示，" + "储能先充后放，费用下降来自峰谷价差，"
+        "该阈值规则可直接交给下一问做初始解。" * 4 + "\n"
+    )
+    kinds = {item["type"] for item in gate.check(markdown=clean)}
+    assert not kinds, kinds
+
+    source = isolated / "paper_gate.md"
+    source.write_text(prose, encoding="utf-8")
+    report = isolated / "quality-gate.json"
+    cli(SCRIPTS / "quality_gate.py", source, "--json", report)
+    payload = load(report)
+    assert payload["count"] >= 2, payload
+
+
 def test_abstract_overflow(isolated):
     """摘要写超了必须被拦住，不能悄悄把关键词挤到第 2 页。"""
     folder = isolated / "overflow"
@@ -209,10 +257,11 @@ def main():
 
         test_abstract_overflow(isolated)
         test_layout_audit(isolated)
+        test_quality_gate(isolated)
         test_engine_fallback(isolated)
         test_package_whitelist(isolated, opt)
     print("Two papers reproduced; missing materials, infeasibility, changed numbers and overlap verified.")
-    print("Abstract overflow, layout audit, engine fallback and AI-disclosure whitelist verified.")
+    print("Abstract overflow, layout audit, quality gate, engine fallback and AI-disclosure whitelist verified.")
 
 
 if __name__ == "__main__":

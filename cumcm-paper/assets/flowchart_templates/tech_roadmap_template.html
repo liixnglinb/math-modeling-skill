@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- 画布尺寸：渲染脚本按这个值设置无头浏览器窗口，改这里也要同步改 CSS 的 width/height -->
+<meta name="cumcm-canvas" content="1400x1000">
+<title>总技术路线图</title>
+<style>
+  :root {
+    --navy: #1B365D;      /* 深海蓝：主标题、主轴卡片 */
+    --teal: #008080;      /* 青蓝：验证/方法 */
+    --brick: #C84B31;     /* 砖红：风险与边界 */
+    --amber: #D9822B;     /* 暖琥珀：结果与产出 */
+    --slate: #5C6B73;     /* 石板灰：辅助文字 */
+    --cream: #FBF6EC;     /* 暖底框 */
+    --line: #E3D7C3;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1400px; height: 1000px;
+    background: var(--cream);
+    font-family: "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", sans-serif;
+    color: #22282c;
+  }
+  #canvas {
+    width: 1400px; height: 1000px;
+    padding: 26px 30px 22px;
+    border: 2px solid var(--line);
+    display: flex; flex-direction: column;
+  }
+  /* ---------- 顶部标题 ---------- */
+  .head { text-align: center; margin-bottom: 14px; }
+  .head h1 {
+    margin: 0; font-size: 30px; letter-spacing: 2px; color: var(--navy);
+  }
+  .head .sub {
+    margin-top: 6px; font-size: 15px; color: var(--slate); letter-spacing: 1px;
+  }
+  .head .goal {
+    margin: 12px auto 0; max-width: 1080px;
+    background: #fff; border: 1px solid var(--line); border-left: 5px solid var(--amber);
+    border-radius: 8px; padding: 10px 18px; font-size: 16px; line-height: 1.6;
+  }
+  /* ---------- 三栏 ---------- */
+  .cols {
+    flex: 1; display: grid; grid-template-columns: 1.02fr 1.46fr 1.02fr; gap: 22px;
+    margin-top: 16px;
+  }
+  .col { display: flex; flex-direction: column; gap: 10px; justify-content: space-between; }
+  .col-title {
+    font-size: 15px; font-weight: 700; color: var(--slate); letter-spacing: 1px;
+    padding-left: 4px;
+  }
+  /* 卡片：Flexbox 撑开，文字永不溢出 */
+  .card {
+    background: #fff; border-radius: 10px; padding: 10px 14px;
+    border: 1px solid #dfe6ec; box-shadow: 0 1px 2px rgba(27, 54, 93, .06);
+    font-size: 15px; line-height: 1.55; word-break: break-word;
+  }
+  .card .tag { font-weight: 700; margin-right: 6px; }
+  .card small { display: block; color: var(--slate); font-size: 13px; margin-top: 2px; }
+
+  .assume .tag { color: var(--teal); }
+  .assume { border-left: 4px solid var(--teal); background: #f2f8f8; }
+
+  .risk .tag { color: var(--brick); }
+  .risk { border-left: 4px solid var(--brick); background: #fdf3f1; }
+
+  /* 中间主轴：四个问题卡片，深色标题条 + 白色正文 */
+  .axis { gap: 6px; }
+  .main-card {
+    background: #fff; border: 1px solid #cfd9e2; border-radius: 12px; overflow: hidden;
+    box-shadow: 0 2px 4px rgba(27, 54, 93, .08);
+  }
+  .main-card .bar {
+    background: var(--navy); color: #fff; font-size: 15px; font-weight: 700;
+    padding: 7px 14px; letter-spacing: .5px;
+  }
+  .main-card .body { padding: 9px 14px 10px; font-size: 15px; line-height: 1.6; }
+  .main-card .body b { color: var(--navy); }
+  .arrow {
+    text-align: center; color: var(--slate); font-size: 18px; line-height: 1;
+    margin: -2px 0;
+  }
+  /* 右侧结果卡片 */
+  .result { border-left: 4px solid var(--amber); background: #fdf6ee; }
+  .result .tag { color: var(--amber); }
+  .method { border-left: 4px solid var(--navy); background: #f1f5fa; }
+  .method .tag { color: var(--navy); }
+  /* 底部收束条 */
+  .foot {
+    margin-top: 14px; display: flex; gap: 14px; align-items: stretch;
+  }
+  .foot .item {
+    flex: 1; background: #fff; border: 1px dashed var(--line); border-radius: 10px;
+    padding: 9px 14px; font-size: 14px; line-height: 1.55; color: #2c3438;
+  }
+  .foot .item b { color: var(--navy); }
+</style>
+</head>
+<body>
+<div id="canvas">
+
+  <!-- ============ 标题区：一行说清主线 ============ -->
+  <div class="head">
+    <h1>总技术路线图</h1>
+    <div class="sub">可行域构造 → 主动压缩 → 全域覆盖 → 盲区鲁棒（按本题实际主线改这一句）</div>
+    <div class="goal">
+      <b>总目标：</b>用一句话写清“在什么约束下、优化什么、交付什么”（不超过 60 字）。
+    </div>
+  </div>
+
+  <div class="cols">
+    <!-- ============ 左栏：假设与验证支撑 ============ -->
+    <div class="col">
+      <div class="col-title">假设与验证支撑</div>
+      <div class="card assume"><span class="tag">假设 A1</span>每条假设一句话，点明依据<small>它影响哪一问，删掉会怎样</small></div>
+      <div class="card assume"><span class="tag">假设 A2</span>只在题面未明确处作约定<small>如日末电量、预报阶梯化</small></div>
+      <div class="card risk"><span class="tag">风险 R1</span>最可能被评委追问的点<small>用哪个实验/对偶量回住</small></div>
+      <div class="card risk"><span class="tag">边界 R2</span>结论的适用区间<small>参数越界时如何退化</small></div>
+    </div>
+
+    <!-- ============ 中栏：四个问题纵向主轴 ============ -->
+    <div class="col axis">
+      <div class="col-title">问题主线（自上而下逐层加约束）</div>
+      <div class="main-card">
+        <div class="bar">问题一　确定性基准</div>
+        <div class="body"><b>输入：</b>给定电价、负载、光伏　<b>模型：</b>单日线性规划<br><b>输出：</b>最优购电与充放电计划　<b>验证：</b>对偶阈值 + 唯一性诊断</div>
+      </div>
+      <div class="arrow">▼</div>
+      <div class="main-card">
+        <div class="bar">问题二　全年连续性</div>
+        <div class="body"><b>新增：</b>跨日储能衔接与年末回归　<b>模型：</b>全年稀疏 LP<br><b>输出：</b>逐日费用与季节分布　<b>验证：</b>与逐日独立求解对照</div>
+      </div>
+      <div class="arrow">▼</div>
+      <div class="main-card">
+        <div class="bar">问题三　滚动与预报</div>
+        <div class="body"><b>新增：</b>多时刻预报与违约罚则　<b>模型：</b>滚动时域优化<br><b>输出：</b>调整策略与信息价值　<b>验证：</b>受控对照 + EVSI 阶梯</div>
+      </div>
+      <div class="arrow">▼</div>
+      <div class="main-card">
+        <div class="bar">问题四　参数不确定</div>
+        <div class="body"><b>新增：</b>波动电价与情景扰动　<b>模型：</b>情景集上的稳健重算<br><b>输出：</b>策略稳健性与失效边界　<b>验证：</b>口径变体 + 灵敏度扫描</div>
+      </div>
+    </div>
+
+    <!-- ============ 右栏：方法与结果 ============ -->
+    <div class="col">
+      <div class="col-title">方法与结果</div>
+      <div class="card method"><span class="tag">方法 M1</span>主求解器与规模<small>如 HiGHS，约 21 万变量、数秒</small></div>
+      <div class="card method"><span class="tag">方法 M2</span>关键算法机制<small>剪枝 / 回退 / 阈值规则</small></div>
+      <div class="card result"><span class="tag">结果 1</span>核心数字（绑定 claim）<small>降本 xx%、耗时 xx s</small></div>
+      <div class="card result"><span class="tag">结果 2</span>策略形态与机理解释<small>两充两放 / 阈值区间</small></div>
+      <div class="card result"><span class="tag">结果 3</span>结论边界<small>哪类场景可直接复用</small></div>
+    </div>
+  </div>
+
+  <!-- ============ 底部：闭环节点 ============ -->
+  <div class="foot">
+    <div class="item"><b>数据体检</b>　量纲、缺失、离群点与时间轴对齐，先出基线再建模</div>
+    <div class="item"><b>检验闭环</b>　唯一性诊断 / 口径变体 / 灵敏度，界定结论适用范围</div>
+    <div class="item"><b>交付口径</b>　全部数字由程序生成并绑定，换机器可重跑复核</div>
+  </div>
+</div>
+</body>
+</html>

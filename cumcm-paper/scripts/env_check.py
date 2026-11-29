@@ -154,6 +154,20 @@ def build_report():
         "Install Graphviz (https://graphviz.org/download/) for flowcharts/network diagrams; "
         "otherwise fall back to matplotlib or TikZ.")
 
+    # 流程图首选 HTML/CSS 模板 + 无头浏览器（见 assets/flowchart_templates/）。
+    browser = next((path for path in (
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+    ) if Path(path).is_file()), None) or shutil.which("msedge") or shutil.which("google-chrome")
+    add("headless-browser", False, browser is not None,
+        browser or "missing (optional，可由 TikZ 兜底)",
+        "装 Edge/Chrome 后用 assets/flowchart_templates/render_flowchart.py 出 300 DPI 流程图；"
+        "没有浏览器时改用 assets/flowchart_templates/flowchart_tikz.tex。")
+
     if shutil.which("xelatex"):
         ready, detail = xelatex_chinese_ready()
         add("xelatex-chinese", True, ready, detail,

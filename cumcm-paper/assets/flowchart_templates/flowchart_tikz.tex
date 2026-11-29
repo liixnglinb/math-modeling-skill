@@ -1,0 +1,79 @@
+% flowchart_tikz.tex —— 纯 LaTeX 兜底：不装浏览器、不装 Graphviz 也能画国奖风流程图
+%
+% 用法（放在导言区或 \begin{document} 之前）：
+%   \input{flowchart_tikz.tex}
+%
+% 然后在正文里只“填词”，不写坐标、不调样式：
+%
+%   \begin{figure}[H]\centering
+%   \begin{tikzpicture}[node distance=5mm and 8mm]
+%     \node[fcTitle] (t) {总技术路线};
+%     \node[fcMain, below=of t] (q1) {问题一\\单日线性规划};
+%     \node[fcCard, below=of q1] (q2) {问题二\\全年连续 LP};
+%     \node[fcCard, below=of q2] (q3) {问题三\\滚动时域};
+%     \node[fcSide, right=of q1] (m1) {HiGHS\\21 万变量};
+%     \draw[fcArrow] (q1) -- (q2);
+%     \draw[fcArrow] (q2) -- (q3);
+%     \draw[fcDashed] (q1) -- (m1);
+%     \node[fcGroup, fit=(q1)(q3)] {};
+%   \end{tikzpicture}
+%   \caption{总技术路线图}
+%   \end{figure}
+%
+% 关键点：卡片宽度、圆角、配色、箭头样式全部在这里定死，AI 只填文字，
+% 不会因为手算坐标把两张卡片叠在一起，也不会写出花花绿绿的配色。
+%
+% 注意：\tikzset{...} 里面不要留空行——空行等于 \par，会让 TikZ 报
+% “Paragraph ended before \pgfkeys@addpath was complete”。要分组用注释行分隔。
+
+\RequirePackage{tikz}
+\usetikzlibrary{positioning, arrows.meta, fit, backgrounds, calc, shapes.geometric}
+
+\definecolor{fcNavy}{HTML}{1B365D}
+\definecolor{fcTeal}{HTML}{008080}
+\definecolor{fcBrick}{HTML}{C84B31}
+\definecolor{fcAmber}{HTML}{D9822B}
+\definecolor{fcSlate}{HTML}{5C6B73}
+\definecolor{fcCream}{HTML}{FBF6EC}
+\definecolor{fcLine}{HTML}{E3D7C3}
+
+\tikzset{  % ---- 卡片：宽度写死 3.55cm，文字自动换行、上下居中，绝不溢出 ----
+  fcCard/.style={
+    rectangle, rounded corners=4pt, draw=fcLine, line width=0.5pt,
+    fill=white, text=black,
+    text width=3.55cm, minimum height=1.0cm, align=center,
+    inner sep=4pt, font=\small, execute at begin node={\linespread{1.15}\selectfont}
+  },
+  % 主轴卡片：深蓝底白字，用于“问题一/二/三/四”
+  fcMain/.style={
+    fcCard, fill=fcNavy, draw=fcNavy, text=white, font=\small\bfseries
+  },
+  % 侧栏卡片：浅底 + 左侧色条效果（用双线框模拟），用于方法/结果
+  fcSide/.style={
+    fcCard, text width=3.1cm, fill=fcCream, draw=fcLine
+  },
+  fcAssume/.style={fcCard, text width=3.1cm, fill=fcTeal!6, draw=fcTeal!35},
+  fcRisk/.style={fcCard, text width=3.1cm, fill=fcBrick!6, draw=fcBrick!35},
+  fcResult/.style={fcCard, text width=3.1cm, fill=fcAmber!8, draw=fcAmber!40},
+  % ---- 标题与注释 ----
+  fcTitle/.style={
+    font=\large\bfseries, text=fcNavy, align=center, inner sep=2pt
+  },
+  fcNote/.style={font=\footnotesize, text=fcSlate, align=center, inner sep=1pt},
+  % ---- 连线：正交折线 + 圆角，粗细统一 ----
+  fcArrow/.style={
+    -{Stealth[length=1.8mm, width=1.4mm]}, draw=fcSlate, line width=0.7pt,
+    rounded corners=3pt
+  },
+  fcDashed/.style={
+    fcArrow, dash pattern=on 2pt off 1.6pt, draw=fcSlate!70
+  },
+  fcFeedback/.style={
+    fcDashed, draw=fcBrick!70
+  },
+  % ---- 分组虚线框：把“假设/检验”圈在一起；先画框、后画卡片，否则会盖住文字 ----
+  fcGroup/.style={
+    draw=fcSlate!45, dashed, rounded corners=6pt, inner sep=7pt, line width=0.5pt
+  }
+}
+% 若模板里已加载 ctex，中文可直接用；否则请确保文档本身能排中文。
