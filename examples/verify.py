@@ -286,14 +286,19 @@ def test_lualatex_probe():
 
     lua = (SCRIPTS.parent / "assets" / "layout_lualatex.tex").read_text(encoding="utf-8")
     lua_branch = lua.split("\n\\ifcumcmLua\n")[1].split("\n\\else\n")[0]
-    assert "babelprovide" in lua_branch, "LuaLaTeX 分支缺少 babel 中文兜底"
+    assert "cumcmBabelZhSetup" in lua_branch and "babelprovide" in lua, \
+        "LuaLaTeX 分支缺少 babel 中文兜底"
     assert r"\ifcumcmTitlesec" in lua, "titlesec 必须条件加载"
+    assert "\n\\usepackage{needspace}" not in lua, "needspace 必须条件加载（精简镜像可能没有）"
+    assert "babel-chinese.tex" in lua and "babel-chinese.ini" in lua, \
+        "babel 中文探测必须覆盖新旧发行版的语言文件名"
     if not shutil.which("lualatex"):
         print("skip lualatex fallback compile: lualatex not installed")
         return
-    # 同时抽掉 luatexja 与 titlesec，模拟最精简容器：两个兜底都必须出 PDF。
+    # 同时抽掉 luatexja、titlesec、needspace，模拟最精简容器：兜底必须出 PDF 且中文真渲染。
     bare = lua.replace("luatexja-fontspec.sty", "nonexistent-luatexja.sty") \
-              .replace("titlesec.sty", "nonexistent-titlesec.sty")
+              .replace("titlesec.sty", "nonexistent-titlesec.sty") \
+              .replace("needspace.sty", "nonexistent-needspace.sty")
     with TemporaryDirectory(prefix="cumcm-lua-probe-") as temp:
         root = Path(temp)
         (root / "layout.tex").write_text(bare, encoding="utf-8")
@@ -307,6 +312,10 @@ def test_lualatex_probe():
                               cwd=root, capture_output=True, timeout=240)
         assert proc.returncode == 0 and (root / "probe.pdf").is_file(), \
             (proc.stdout or b"")[-2000:].decode("utf-8", "replace")
+        import fitz
+        with fitz.open(root / "probe.pdf") as doc:
+            text = "".join(page.get_text() for page in doc)
+        assert "中文测试" in text and "问题重述" in text, "兜底分支编译过了但中文没渲染"
 
 
 def test_abstract_overflow(isolated):

@@ -12,11 +12,33 @@
 \usepackage{tabularx}
 \usepackage{array}
 \usepackage{etoolbox}
-\usepackage{needspace}
+\IfFileExists{needspace.sty}{\usepackage{needspace}}{}
 \IfFileExists{makecell.sty}{\usepackage{makecell}}{}
 
 % --- 中文断行与字体 ---------------------------------------------------------
 % xelatex 走 xeCJK，lualatex 走 luatexja（xeCJK 在 LuaTeX 下会直接报错）。
+% babel 中文兜底的语言文件名随发行版变化：TeX Live 2025+ 是 babel-chinese.tex，
+% 较早版本是 babel-chinese.ini，老发行版才是 chinese.ldf——三个都探测，
+% 只查其中一个会让兜底在另一些发行版上永远判假、中文静默丢失。
+\makeatletter
+\newif\ifcumcmBabelZh
+\IfFileExists{babel-chinese.tex}{\cumcmBabelZhtrue}{%
+  \IfFileExists{babel-chinese.ini}{\cumcmBabelZhtrue}{%
+    \IfFileExists{chinese.ldf}{\cumcmBabelZhtrue}{}}}
+\newcommand\cumcmBabelZhSetup{%
+  \usepackage{babel}%
+  \babelprovide[import, main]{chinese}%
+  \IfFontExistsTF{Noto Serif CJK SC}{%
+    \babelfont{rm}{Noto Serif CJK SC}\babelfont{sf}{Noto Sans CJK SC}%
+  }{%
+    \IfFontExistsTF{SimSun}{%
+      \babelfont{rm}{SimSun}\babelfont{sf}{SimHei}%
+    }{%
+      \babelfont{rm}{Songti SC}\babelfont{sf}{Heiti SC}%
+    }%
+  }%
+}
+\makeatother
 \newif\ifcumcmLua
 \ifdefined\directlua\cumcmLuatrue\fi
 \ifcumcmLua
@@ -34,19 +56,7 @@
   }{%
     % 精简容器可能只有 lualatex + babel + Noto CJK 而没有 luatexja：
     % 与 XeLaTeX 分支同款 babel 中文兜底，否则两个分支都进不去、中文全丢。
-    \IfFileExists{chinese.ldf}{%
-      \usepackage{babel}%
-      \babelprovide[import, main]{chinese}%
-      \IfFontExistsTF{Noto Serif CJK SC}{%
-        \babelfont{rm}{Noto Serif CJK SC}\babelfont{sf}{Noto Sans CJK SC}%
-      }{%
-        \IfFontExistsTF{SimSun}{%
-          \babelfont{rm}{SimSun}\babelfont{sf}{SimHei}%
-        }{%
-          \babelfont{rm}{Songti SC}\babelfont{sf}{Heiti SC}%
-        }%
-      }%
-    }{}%
+    \ifcumcmBabelZh\cumcmBabelZhSetup\fi
   }%
 \else
   \IfFileExists{xeCJK.sty}{%
@@ -72,19 +82,7 @@
     }%
     \xeCJKsetup{CJKspace=true}%
   }{%
-    \IfFileExists{chinese.ldf}{%
-      \usepackage{babel}%
-      \babelprovide[import, main]{chinese}%
-      \IfFontExistsTF{Noto Serif CJK SC}{%
-        \babelfont{rm}{Noto Serif CJK SC}\babelfont{sf}{Noto Sans CJK SC}%
-      }{%
-        \IfFontExistsTF{SimSun}{%
-          \babelfont{rm}{SimSun}\babelfont{sf}{SimHei}%
-        }{%
-          \babelfont{rm}{Songti SC}\babelfont{sf}{Heiti SC}%
-        }%
-      }%
-    }{}%
+    \ifcumcmBabelZh\cumcmBabelZhSetup\fi
   }%
 \fi
 % 没有 ctex 就没有 \heiti / \ccwd，补同名命令，保证与 layout.tex 的写法一致。
