@@ -8,11 +8,15 @@ Usage:
     python scripts/package.py 项目目录 --desktop 桌面路径 [--identity 张三,某大学]
 
 The self-check reports file sizes, anonymity leaks, leftover AI-tool wording,
-and whether the mandated AI declaration is present. It lists review leads and
-never deletes the official AI disclosure. See references/submission.md.
+debug residue (TODO/FIXME), machine-local absolute paths, PDF metadata, and
+whether the mandated AI declaration is present. The zip uses a strict whitelist
+and pure-Chinese top-level folders (源程序/计算结果/论文图表/自查数据), and prints
+a manifest for manual confirmation. It lists review leads and never deletes the
+official AI disclosure. See references/submission.md.
 """
 
 import argparse
+import fnmatch
 import json
 import re
 import shutil
@@ -21,11 +25,26 @@ import zipfile
 from pathlib import Path
 
 MAX_BYTES = 20_000_000
+# 支撑材料.zip 一级大文件夹强制纯中文（二级及以下子目录与文件名不限中英文）。
+TOP_FOLDER_ZH = {"src": "源程序", "results": "计算结果", "figures": "论文图表", "data": "自查数据"}
+# 过程与审稿文件：白名单打包的强制排除项，一律不进支撑材料。
+PROCESS_NAMES = {"problem.md", "data.md", "model_plan.md", "routes.md", "claim-evidence.md",
+                 "audit.json", "paper-audit.json", "review.md", "rebuttal.md", "delivery.md",
+                 "originality.json", "workflow-state.json"}
+# 赛题原始附件数据按国赛规定不重复提交：按常见命名启发式拦截，人工仍需核对。
+RAW_DATA_NAME = re.compile(r"^(附件|赛题|题目原始|raw[_-]?attachment)", re.I)
+# 非专业命名：版本堆砌、生成痕迹、占位词（文件名与目录名都查）。
+FILENAME_BAD = re.compile(
+    r"assistant|prompt|generated|final|最终版|最终稿|(?<![A-Za-z0-9])v\d+(?![0-9])", re.I)
+# 代码调试残留与暴露本机用户名的绝对路径。
+CODE_RESIDUE = re.compile(r"\b(?:TODO|FIXME|XXX|HACK)\b")
+LOCAL_PATH = re.compile(r"(?:[A-Za-z]:[\\/]+Users[\\/]+|/Users/|/home/)[^\\/\s\"'<>|]+")
 # AI tool names / machine phrasing that should not linger in the submission.
 AI_WORDING = re.compile(
     r"chatgpt|gpt-[34]|openai|claude|anthropic|copilot|gemini|deepseek|kimi|"
     r"豆包|doubao|文心一言|通义千问|cursor|as an ai|large language model|"
-    r"作为一个(?:ai|语言模型)|由人工智能生成|本文由ai", re.I)
+    r"作为一个(?:ai|语言模型)|由人工智能生成|本文由ai|"
+    r"generated (?:by|with)|auto[- ]?generated|ai[- ]?generated", re.I)
 # Official, mandated wording that must NOT be treated as a leak.
 OFFICIAL_AI = re.compile(r"AI\s*工具使用(声明|详情|说明|记录|情况)|AI\s*使用(声明|详情|说明)")
 # Files the rules explicitly require us to submit: their names/labels may legitimately say "AI".
@@ -66,9 +85,9 @@ def pdf_text_and_meta(path):
 
 
 def excluded_rel(rel):
-    """打包与存档一律排除的临时/冗余产物（相对项目根的 posix 路径）。"""
+    """存档也排除的临时/冗余产物（相对项目根的 posix 路径）。"""
     parts = rel.split("/")
-    if "__pycache__" in parts or rel.endswith(".pyc"):
+    if "__pycache__" in parts or rel.endswith(".pyc") or parts[-1] == ".DS_Store":
         return True
     if re.fullmatch(r"build/_[^/]*\.png", rel):
         return True
@@ -79,20 +98,52 @@ def excluded_rel(rel):
     return False
 
 
+def support_excluded(rel):
+    """支撑材料白名单之外的强制排除项：过程稿、日志、构建产物、调试图、缓存、赛题原始数据。"""
+    if excluded_rel(rel):
+        return True
+    parts = rel.split("/")
+    name = parts[-1]
+    if "build" in parts or "logs" in parts:
+        return True
+    if any(part.endswith("-artifacts") for part in parts[:-1]):
+        return True
+    if name in PROCESS_NAMES or fnmatch.fnmatch(name, "coverage.*"):
+        return True
+    if name.endswith(".png") and name.startswith("_"):
+        return True
+    if RAW_DATA_NAME.match(name):
+        return True
+    return False
+
+
 def collect_support(project):
-    """Source code, results, figures, own data, and the AI detail sheet."""
+    """严格白名单：最终源程序、关键结果、论文图表、自查数据与官方 AI 详情，其余一律不进。"""
     files = []
-    for folder in ("src", "results", "figures", "data"):
+    for folder in TOP_FOLDER_ZH:
         root = project / folder
         if root.is_dir():
             files.extend(p for p in root.rglob("*") if p.is_file())
-    for pattern in ("*.py",):
-        files.extend(project.glob(pattern))
-    for name in ("AI工具使用详情.pdf",):
-        if (project / name).is_file():
-            files.append(project / name)
+    # 根目录的最终求解脚本与关键结果文件（赛题输入 network.json/demand.csv 等不在其列）。
+    files.extend(project.glob("*.py"))
+    if (project / "results.json").is_file():
+        files.append(project / "results.json")
+    if (project / "AI工具使用详情.pdf").is_file():
+        files.append(project / "AI工具使用详情.pdf")
     return sorted({f for f in set(files)
-                   if not excluded_rel(f.relative_to(project).as_posix())})
+                   if not support_excluded(f.relative_to(project).as_posix())})
+
+
+def support_arcname(rel):
+    """zip 内路径：一级大文件夹映射为纯中文，根目录脚本/结果归入对应中文目录。"""
+    parts = rel.split("/")
+    if parts[0] in TOP_FOLDER_ZH:
+        return "/".join([TOP_FOLDER_ZH[parts[0]], *parts[1:]])
+    if rel.endswith(".py"):
+        return "源程序/" + rel
+    if rel == "results.json":
+        return "计算结果/" + rel
+    return rel  # AI工具使用详情.pdf 等官方固定名文件留在压缩包根
 
 
 def main():
@@ -123,14 +174,19 @@ def main():
     submit_paper = submit / "参赛论文.pdf"
     shutil.copyfile(paper, submit_paper)
 
-    # 2. Supporting materials zip with clean internal names.
+    # 2. Supporting materials zip：白名单收集 + 一级大文件夹纯中文映射。
     support_files = collect_support(project)
     has_ai_detail = any(f.name == "AI工具使用详情.pdf" for f in support_files)
     zip_path = submit / "支撑材料.zip"
+    manifest = []
     if support_files:
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
             for f in support_files:
-                z.write(f, f.relative_to(project).as_posix())
+                rel = f.relative_to(project).as_posix()
+                arcname = support_arcname(rel)
+                z.write(f, arcname)
+                manifest.append({"name": arcname, "bytes": f.stat().st_size})
+        manifest.sort(key=lambda item: item["name"])
     else:
         print("No supporting materials found; paper appendix should state 本论文没有支撑材料.")
 
@@ -164,19 +220,52 @@ def main():
     if not OFFICIAL_AI.search(text):
         findings.append(("review", "AI 使用声明", "论文参考文献前未找到 AI 工具使用声明，请按当届规则补上"))
 
-    # 文件名也要查（官方要求的 AI 披露文件走白名单）。
-    for path in [submit_paper, zip_path, *support_files]:
-        if path.name in AI_DISCLOSURE_WHITELIST:
-            continue
-        hit = ai_matches(path.name) or re.search(r"final|最终版|最终稿", path.name, re.I)
+    # 文件名与目录名也要查（官方要求的 AI 披露文件走白名单）：
+    # AI/工具名、assistant/prompt/generated、v1/v2/final/最终版 等非专业命名一律拦截。
+    for path in (submit_paper, zip_path):
+        hit = ai_matches(path.name) or FILENAME_BAD.search(path.name)
         if hit:
-            findings.append(("filename", str(path.name), "文件名带 AI/最终版 等字样，提交前改名"))
+            findings.append(("filename", path.name, "文件名带 AI/版本堆砌等字样，提交前改名"))
+    for item in manifest:
+        parts = item["name"].split("/")
+        if parts[-1] in AI_DISCLOSURE_WHITELIST:
+            continue
+        for part in parts:
+            hit = ai_matches(part) or FILENAME_BAD.search(part)
+            if hit:
+                findings.append(("filename", item["name"],
+                                 f"路径成分“{part}”带 AI/非专业命名，提交前改名"))
+                break
 
     for f in support_files:
-        if f.suffix.lower() in TEXT_SUFFIX and f.name not in AI_DISCLOSURE_WHITELIST:
+        rel = f.relative_to(project).as_posix()
+        arcname = support_arcname(rel)
+        if f.name in AI_DISCLOSURE_WHITELIST:
+            continue
+        if f.suffix.lower() in TEXT_SUFFIX:
             content = f.read_text(encoding="utf-8", errors="replace")
             for kind, value, ctx in scan_text(content, identity):
-                findings.append((kind, f"支撑材料/{f.name}", ctx))
+                findings.append((kind, f"支撑材料/{arcname}", ctx))
+            for match in CODE_RESIDUE.finditer(content):
+                line_start = content.rfind("\n", 0, match.start())
+                findings.append(("debug_residue", f"支撑材料/{arcname}",
+                                 content[line_start:match.end() + 40].strip()[:80]))
+            for match in LOCAL_PATH.finditer(content):
+                findings.append(("local_path", f"支撑材料/{arcname}",
+                                 f"暴露本机用户名的绝对路径：{match.group()[:60]}，改为相对路径"))
+        elif f.suffix.lower() == ".pdf":
+            # 支撑材料里的 PDF 同样查元数据；AI 详情正文谈 AI 属合规，只查属性不查正文。
+            try:
+                _, smeta = pdf_text_and_meta(f)
+            except Exception:
+                continue
+            for field in META_FIELDS:
+                value = (smeta.get(field) or "").strip()
+                if not value:
+                    continue
+                if ai_matches(value) or FILENAME_BAD.search(value) or any(
+                        w in value for w in identity):
+                    findings.append(("metadata", f"支撑材料/{arcname} 的 {field}", value[:80]))
     if not has_ai_detail:
         findings.append(("review", "AI工具使用详情.pdf",
                          "支撑材料未含此文件；若使用了 AI，按官方规定必须包含，否则可能取消资格"))
@@ -186,6 +275,7 @@ def main():
         "submission_folder": str(submit), "archive_folder": str(archive),
         "paper_mb": round(submit_paper.stat().st_size / 1e6, 2),
         "support_files": len(support_files), "ai_detail_present": has_ai_detail,
+        "zip_manifest": manifest,
         "findings": [{"type": k, "where": w, "detail": d} for k, w, d in findings],
         "reminder": "定稿后先生成 MD5 再上传一致文件，之后不要再改动；身份与 AI 痕迹命中请人工核对。",
     }
@@ -195,6 +285,17 @@ def main():
     print(f"提交版: {submit}")
     print(f"过程存档: {archive}")
     print(f"论文 {report['paper_mb']} MB；支撑材料文件 {len(support_files)} 个。")
+    if manifest:
+        total_mb = sum(item["bytes"] for item in manifest) / 1e6
+        print(f"\n支撑材料.zip 清单（{len(manifest)} 个文件，{total_mb:.2f} MB，请逐项确认无多余文件）：")
+        groups = {}
+        for item in manifest:
+            top = item["name"].split("/")[0] if "/" in item["name"] else "（根目录）"
+            groups.setdefault(top, []).append(item["name"])
+        for top, names in groups.items():
+            print(f"  {top}/（{len(names)}）")
+            for name in names:
+                print(f"    {name}")
     if findings:
         print(f"\n待核对 {len(findings)} 项：")
         for k, w, d in findings:

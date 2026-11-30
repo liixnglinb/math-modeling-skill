@@ -97,7 +97,7 @@ python scripts/workflow.py --root 项目 complete 9
 7. **成稿**：以论证蓝图为叙事脊柱写正文与摘要、绑数字、做图表、真实文献实质引用、遵守排版规范；想冲高分时按 `benchmark.md` 做一次逐节对标并写差异清单。→ 读 `writing.md` + `benchmark.md` + `figures.md`
 8. **审稿**：自动审计 + 隔离子 Agent 独立复核，意见分级编号；`rebuttal.md` 逐条关闭，CRITICAL 强制隔离二次复核。→ 读 `review.md`
 9. **交付**：编译 PDF、无意重复检查、合规核对。→ 读 `delivery.md` + `originality.md` + `contest-rules.md`
-10. **提交打包**：在桌面生成"参赛作品"（论文 PDF + 支撑材料 zip）和"建模过程存档"（全部产出）两个文件夹，做提交前自检（大小/匿名/AI 痕迹/官方 AI 声明），再按 MD5 流程上传。→ 读 `submission.md`，跑 `scripts/package.py`
+10. **提交打包**：在桌面生成"参赛作品"（论文 PDF + 支撑材料 zip）和"建模过程存档"（全部产出）两个文件夹；支撑材料按严格白名单打包、一级大文件夹纯中文（源程序/计算结果/论文图表/自查数据），输出清单摘要，做提交前自检（大小/匿名/AI 痕迹/调试残留/PDF 元数据/官方 AI 声明），再按 MD5 流程上传。→ 读 `submission.md`，跑 `scripts/package.py`
 
 ## 真题实战：端到端跑一道题
 

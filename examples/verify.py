@@ -606,6 +606,59 @@ def test_engine_fallback(isolated):
     assert all(report["checks"].values()), report["checks"]
 
 
+def test_package_minimal(isolated, project):
+    """白名单打包：一级目录纯中文、过程稿/日志/调试图/赛题原始数据一律排除、清单摘要。"""
+    import zipfile
+    folder = isolated / "pkgmin"
+    shutil.copytree(project, folder, ignore=shutil.ignore_patterns("__pycache__"))
+    (folder / "src").mkdir()
+    (folder / "src" / "helper.py").write_text("def assist():\n    return 1\n", encoding="utf-8")
+    (folder / "src" / "review.md").write_text("过程审稿稿，不应进包。\n", encoding="utf-8")
+    (folder / "src" / "solver_v2.py").write_text("print(2)\n", encoding="utf-8")
+    (folder / "src" / "debug_notes.py").write_text(
+        "# TODO: remove\npath = r'C:\\Users\\张三\\data'\n", encoding="utf-8")
+    (folder / "results").mkdir()
+    (folder / "results" / "summary.json").write_text("{}", encoding="utf-8")
+    (folder / "results" / "coverage.md").write_text("过程覆盖表，不应进包。\n", encoding="utf-8")
+    (folder / "figures").mkdir()
+    (folder / "figures" / "plot_cost.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (folder / "figures" / "_v_debug.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (folder / "figures" / "_scratch.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (folder / "data").mkdir()
+    (folder / "data" / "own_survey.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    (folder / "data" / "附件1.csv").write_text("赛题原始数据\n", encoding="utf-8")
+    (folder / "logs" / "run-artifacts").mkdir(parents=True)
+    (folder / "logs" / "run-artifacts" / "trace.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (folder / "build" / "_tmp.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (folder / "__pycache__").mkdir()
+    (folder / "__pycache__" / "junk.pyc").write_bytes(b"\x00")
+    (folder / ".DS_Store").write_bytes(b"\x00")
+    (folder / "AI工具使用详情.pdf").write_bytes(b"%PDF-1.4\n% disclosure\n%%EOF\n")
+    desktop = isolated / "pkgmin-desktop"
+    cli(SCRIPTS / "package.py", folder, "--desktop", desktop)
+    submit = desktop / "参赛作品"
+    assert {p.name for p in submit.iterdir()} == {"参赛论文.pdf", "支撑材料.zip"}
+    assert (desktop / "建模过程存档").is_dir()
+    with zipfile.ZipFile(submit / "支撑材料.zip") as z:
+        names = z.namelist()
+    tops = {n.split("/")[0] for n in names if "/" in n}
+    assert tops <= {"源程序", "计算结果", "论文图表", "自查数据"}, tops
+    for expect in ("源程序/helper.py", "源程序/solve.py", "计算结果/results.json",
+                   "计算结果/summary.json", "论文图表/plot_cost.png",
+                   "自查数据/own_survey.csv", "AI工具使用详情.pdf"):
+        assert expect in names, (expect, names)
+    for banned in ("review.md", "coverage", "附件1", "_v_debug", "_scratch", "logs/",
+                   "build/", "__pycache__", ".DS_Store", "problem.md"):
+        assert not any(banned in n for n in names), (banned, names)
+    report = json.loads((desktop / "建模过程存档" / "提交自检报告.json").read_text(encoding="utf-8"))
+    assert sorted(item["name"] for item in report["zip_manifest"]) == sorted(names)
+    kinds = {item["type"] for item in report["findings"]}
+    assert "debug_residue" in kinds and "local_path" in kinds, kinds
+    assert any("solver_v2.py" in item["where"] and item["type"] == "filename"
+               for item in report["findings"])
+    print("package whitelist + chinese top folders: ok")
+
+
 def test_package_whitelist(isolated, project):
     """放行官方 AI 披露文件，仍然拦住文件名/注释里的 AI 字眼。"""
     (project / "AI工具使用详情.pdf").write_bytes(b"%PDF-1.4\n% disclosure\n%%EOF\n")
@@ -691,6 +744,7 @@ def main():
         test_heading_style_parity()
         test_lualatex_probe()
         test_engine_fallback(isolated)
+        test_package_minimal(isolated, opt)
         test_package_whitelist(isolated, opt)
         env = json.loads(cli(SCRIPTS / "env_check.py", "--json"))
         backend = next(c for c in env["checks"] if c["name"] == "flowchart_backend")
@@ -701,7 +755,7 @@ def main():
           "AI statement/reference typography, "
           "log-axis formatter, heading/caption style, continued-table footer, generic-citation gate, "
           "handwritten-number filter, heading parity, lualatex probe/fallback, flowchart backend, "
-          "engine fallback and AI-disclosure whitelist verified.")
+          "engine fallback, package whitelist/minimal-zip and AI-disclosure whitelist verified.")
 
 
 if __name__ == "__main__":
