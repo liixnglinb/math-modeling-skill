@@ -70,6 +70,14 @@
 \renewcommand{\thesubsection}{\arabic{section}.\arabic{subsection}}
 \renewcommand{\thesubsubsection}{\arabic{section}.\arabic{subsection}.\arabic{subsubsection}}
 
+% 附录编号：paper.py 在附录标记处调用。子节从 附录 A 起重新计数，
+% 不继承正文章号（杜绝“10.1 附录 A”）；附录章本身由 \section* 无编号居中。
+\newcommand{\cumcmAppendixNumbering}{%
+  \setcounter{section}{0}\setcounter{subsection}{0}\setcounter{subsubsection}{0}%
+  \renewcommand{\thesubsection}{附录 \Alph{subsection}}%
+  \renewcommand{\thesubsubsection}{附录 \Alph{subsection}.\arabic{subsubsection}}%
+}
+
 % 5) 论文大标题：黑体三号（16pt）居中、贴版心顶部，首页不编页码；
 %    标题与“摘 要”间距 14pt，“摘 要”与正文首段 10pt（关键词前的 12pt 由 paper.py 补）。
 % article.cls 的 \maketitle 会在正文后强塞 \thispagestyle{plain}，所以整条重定义，

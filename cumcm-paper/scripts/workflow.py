@@ -433,6 +433,10 @@ def audit_paper(project):
                  if project.path(name).is_file())
     if project.path("model_plan.md").is_file():
         paths.add("model_plan.md")
+    # 流程图源文件（HTML 模板等）纳入指纹：results 更新或重写后要求重绘，
+    # 杜绝流程图里的数字停留在初稿。
+    if project.path("figures").is_dir():
+        paths.update(project.relative(path) for path in project.path("figures").glob("*.html"))
     state = read_json(project.state_file) if project.state_file.is_file() else {"stages": {}}
     paths.update(state["stages"].get("7", {}).get("files", {}))
     for name, binding in bindings.items():
@@ -616,6 +620,14 @@ def validate_rebuttal(project):
                 or not set(critical).issubset(covered)):
             raise ValueError("Secondary isolated review required for: " + ", ".join(critical) +
                              "；填写 second_review_status/second_reviewer/second_review_scope")
+        who = reviewer.group(1).strip()
+        # 脚本不能冒充隔离子 Agent：second_reviewer 写 src/recheck.py 之类直接拦截。
+        if re.search(r"\.(?:py|sh|bat|ps1|exe)\b|[/\\]", who):
+            raise ValueError("second_reviewer 不能是脚本或文件路径：CRITICAL 二次复核必须由"
+                             "独立隔离上下文的子 Agent 完成，脚本自检不算独立审稿")
+        if not re.search(r"隔离|独立", who) or not re.search(r"PDF|pdf|视觉|抽检", who):
+            raise ValueError("second_reviewer 必须注明独立隔离上下文复核且含 PDF 视觉抽检，"
+                             "例如“全新上下文隔离复核子 Agent（含 PDF 视觉抽检）”")
     return issues
 
 
@@ -632,6 +644,10 @@ def complete(project, state, args):
     if args.partial:
         required_text(args.note, "Partial completion reason (--note)")
     files = set(artifacts_for(state, stage)) | set(args.watch)
+    if stage in (4, 7) and project.path("figures").is_dir():
+        # 流程图源文件自动纳入阶段 4/7 依赖指纹：改了 HTML 模板或 results 更新，
+        # 阶段即 stale，必须重绘流程图再重新 complete。
+        files.update(project.relative(path) for path in project.path("figures").glob("*.html"))
 
     if stage == 1:
         project.question_ids()

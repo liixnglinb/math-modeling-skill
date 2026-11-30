@@ -1,6 +1,6 @@
 """正文内容质量门禁：把"分析要深、图表要讲"从形容词变成可拦截的检查。
 
-四条检查（全部只报警、不判失败，由人工决定是否回修）：
+六条检查（全部只报警、不判失败，由人工决定是否回修）：
 
 1. ``empty_claim_words``：出现"显著提升 / 大幅改善 / 极具鲁棒性 / 完美解决 /
    不言而喻 / 显而易见 / 综上所述"却同一段没有任何 ``{{claim:`` 绑定时报警——
@@ -11,6 +11,10 @@
    说明只贴图不讲机理，缺"数据锚点 → 机理归因 → 决策启示"三层解读。
 4. ``analysis_has_formula``："问题分析"章里出现了独立公式——这一章只讲
    思路与难点，公式一律留到模型建立。
+5. ``abstract_contamination``：摘要出现赛事名、赛题年份或源码文件名
+   （README 式开头），摘要只写问题、模型、方法与绑定结果。
+6. ``bib_inline_comment``：参考文献条目末尾挂括号自述（"（本文借鉴……）"），
+   文献对话必须写在正文引用处，文末只留标准著录信息。
 
 命令行：
 
@@ -32,9 +36,19 @@ EMPTY_WORDS = ("显著提升", "大幅改善", "极具鲁棒性", "完美解决"
 
 CJK = re.compile(r"[\u4e00-\u9fff]")
 
-# 四条检查的 type 名；paper.py 用它在 --check 时替换旧结果而不是重复追加。
+# 检查的 type 名；paper.py 用它在 --check 时替换旧结果而不是重复追加。
 GATE_TYPES = ("empty_claim_words", "formula_wall", "figure_no_discussion",
-              "analysis_has_formula")
+              "analysis_has_formula", "abstract_contamination", "bib_inline_comment")
+
+BODY_MARK = "<!-- cumcm:body -->"
+# 摘要纯净度：赛事名/赛题年份/源码文件名都不该出现在摘要里。
+CONTEST_NAME = re.compile(r"高教社杯|全国大学生数学建模|数学建模竞赛|CUMCM")
+CONTEST_YEAR = re.compile(r"(?:19|20)\d{2}\s*年[^。\n]{0,24}(?:竞赛|国赛|杯|赛题|[A-E]\s*题)")
+SOURCE_FILE = re.compile(r"[\w./\\-]+\.(?:py|ipynb|json|csv|tex|md)\b")
+# 参考文献条目末尾的括号自述（文献对话必须写在正文引用处）。
+BIB_ENTRY = re.compile(r"^\s*(?:\[\d+\]|\d+\s*[.、)])\s*\S")
+BIB_COMMENT = re.compile(r"[（(](?:本文|参考|自助法|用于|借鉴)[^（）()]*[）)]\s*$")
+REF_HEADING = re.compile(r"^#{1,6}\s*参\s*考\s*文\s*献[^\n]*$", re.M)
 
 # tex 里的独立公式环境（行间公式）。
 DISPLAY_MATH = re.compile(
@@ -147,13 +161,54 @@ def check_analysis_formula(markdown):
     return []
 
 
+def check_abstract_purity(markdown):
+    """摘要防 README 化：赛事名、赛题年份、源码文件名一律不许进摘要。"""
+    if BODY_MARK not in markdown:
+        return []  # 没有正文标记的片段稿无法定位摘要，跳过而不是误伤全文。
+    abstract = markdown.split(BODY_MARK, 1)[0]
+    abstract = FENCE.sub("", abstract)
+    hits = []
+    for pattern, kind in ((CONTEST_NAME, "赛事名"), (CONTEST_YEAR, "赛题年份"),
+                          (SOURCE_FILE, "源码文件名")):
+        for match in pattern.finditer(abstract):
+            start = max(0, match.start() - 12)
+            hits.append({"kind": kind, "excerpt": abstract[start:match.end() + 12].strip()})
+    if not hits:
+        return []
+    return [{"type": "abstract_contamination", "examples": hits[:6],
+             "note": "摘要出现赛事名/赛题年份/源码文件名：摘要只写问题、模型、方法与绑定结果，"
+                     "“本文以 2026 年……赛 X 题为背景”与 src/xxx.py 这类内容一律删掉。"}]
+
+
+def check_bib_comments(markdown):
+    """文末书目只留标准著录信息；括号自述（本文借鉴……）必须移到正文引用处。"""
+    match = REF_HEADING.search(markdown)
+    if not match:
+        return []
+    section = markdown[match.end():].split(BODY_MARK, 1)[0]
+    following = re.search(r"^#{1,6}\s+", section, re.M)
+    if following:
+        section = section[:following.start()]
+    hits = []
+    for line in section.splitlines():
+        if BIB_ENTRY.match(line) and BIB_COMMENT.search(line):
+            hits.append(line.strip()[:60])
+    if not hits:
+        return []
+    return [{"type": "bib_inline_comment", "examples": hits[:5],
+             "note": "参考文献条目末尾挂了括号自述：文献对话（借鉴了什么/差异在哪）必须写在"
+                     "正文引用处，文末列表只保留标准著录信息。"}]
+
+
 def check(markdown=None, tex=None, min_discussion=100, min_gap_cjk=15):
-    """跑全部四项检查，返回 paper.py 风格的 warning 列表。"""
+    """跑全部检查，返回 paper.py 风格的 warning 列表。"""
     findings = []
     if markdown:
         findings += check_empty_words(markdown)
         findings += check_analysis_formula(markdown)
         findings += check_figure_discussion(markdown, min_chars=min_discussion)
+        findings += check_abstract_purity(markdown)
+        findings += check_bib_comments(markdown)
     if tex:
         findings += check_formula_wall(tex, min_cjk=min_gap_cjk)
     elif markdown:

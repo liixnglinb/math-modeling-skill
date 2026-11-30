@@ -95,6 +95,38 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+# ---- 中文引号规范化：成对直引号/错配右引号 → 标准弯引号；代码与公式不动 ----
+# YAML frontmatter 里的 "..." 是语法引号（如 title: "..."），绝不能动：
+# 改成弯引号后 pandoc 会把它们当正文引号排进标题，封面间距立刻跑偏。
+QUOTE_PROTECTED = re.compile(
+    r"\A---[ \t]*\n.*?\n---[ \t]*(?:\n|\Z)"
+    r"|```.*?```|`[^`\n]+`|\$\$.*?\$\$|(?<!\$)\$[^$\n]+\$(?!\$)|\\\(.*?\\\)", re.S)
+
+
+def _pair_quotes(segment):
+    # 错配的右引号对 ”...“ 先纠正，再处理成对 ASCII 直引号 "..."。
+    segment = re.sub(r"”([^”“\n]{1,200}?)“", r"“\1”", segment)
+    segment = re.sub(r'"([^"\n]{1,200}?)"', r"“\1”", segment)
+    return segment
+
+
+def normalize_quotes(text):
+    """返回 (规范化文本, 告警列表)。代码块、行内代码、公式内的引号一律不动。"""
+    pieces, last = [], 0
+    for match in QUOTE_PROTECTED.finditer(text):
+        pieces.append(_pair_quotes(text[last:match.start()]))
+        pieces.append(match.group(0))
+        last = match.end()
+    pieces.append(_pair_quotes(text[last:]))
+    result = "".join(pieces)
+    warnings = []
+    if "「" in result or "」" in result:
+        warnings.append({"type": "quote_style_mixed",
+                         "note": "正文混用直角引号「」：全篇统一为中文弯引号“”，"
+                                 "paper.py 只自动配对直引号，直角引号请手工替换。"})
+    return result, warnings
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -162,6 +194,14 @@ def validate_markdown(text):
         raise ValueError("Add a Markdown 摘要 heading before the body marker")
     if re.search(r"^#{4,}\s+", text, re.M):
         raise ValueError("国赛版式只允许三级标题：把 #### 及更深的标题改成“（1）加粗引导词。”段落")
+    # Pandoc 风格表题（单独一行“: 标题”）会被印成正文或让后续表题整体错位一位：
+    # 本工具链表题一律写成表格上方单独一行“表 X  标题”，发现即拦截。
+    stripped = re.sub(r"```.*?```", "", text, flags=re.S)
+    stray = re.search(r"^[ \t]*:[ \t]+\S.*$", stripped, re.M)
+    if stray:
+        raise ValueError("检测到 Pandoc 风格表题行（“: 标题”）："
+                         f"“{stray.group(0).strip()[:40]}”。表题一律写成表格上方单独一行"
+                         "“表 X  标题”（两空格、无冒号），禁止混用两种表题语法。")
 
 
 def bind_paper(source, manifest):
@@ -382,8 +422,8 @@ def layout_warnings(tex_text, abstract):
                     break
     if abstract and "针对问题" not in abstract:
         warnings.append({"type": "abstract_question_lead",
-                         "note": "摘要每问用加粗的“针对问题 1、”开头（连“针对”一起加粗），"
-                                 "每问 3–4 行、只留模型+方法+绑定数字。"})
+                         "note": "摘要每问用加粗的“针对问题 1，”开头（连“针对”一起加粗，逗号衔接），"
+                                 "每问 3–4 行、只留模型+方法+绑定数字；核心模型名与关键结果数字适度加粗。"})
     for block in re.findall(r"\\section\{[^}]*模型评价[^}]*\}(.*?)"
                             r"(?=\\section\*?\{|\\clearpage|\\end\{document\})",
                             tex_text, re.S):
@@ -435,16 +475,49 @@ def consistency_inputs(source):
         path = source.parent / name
         if path.is_file():
             result[name] = path
+    # express 没有独立 symbols/assumptions 文件时，model_plan.md 是符号与假设的
+    # 兜底来源：纳入指纹，plan 一改 --check 就要求重编译重检查，不许空跑。
+    if not {"symbols.md", "assumptions.md"} <= result.keys():
+        plan = source.parent / "model_plan.md"
+        if plan.is_file():
+            result["model_plan.md"] = plan
     return result
+
+
+def extract_section(text, keyword):
+    """按标题关键词切出一节内容（到下一个同级或更高级标题为止）。"""
+    headings = list(re.finditer(r"^(#{1,6})[ \t]+(.+?)[ \t]*$", text or "", re.M))
+    for index, match in enumerate(headings):
+        if keyword not in match.group(2):
+            continue
+        level = len(match.group(1))
+        end = next((item.start() for item in headings[index + 1:]
+                    if len(item.group(1)) <= level), len(text))
+        return text[match.end():end]
+    return None
 
 
 def consistency_findings(raw, mode, tex_text, inputs):
     if consistency_check is None:
         return []
+    symbols_text = assumptions_text = None
+    if inputs.get("symbols.md") is None or inputs.get("assumptions.md") is None:
+        # 兜底顺序：model_plan.md → paper.md 对应章节；找不到才跳过该项。
+        plan = inputs.get("model_plan.md")
+        candidates = ([plan.read_text(encoding="utf-8-sig")] if plan else []) + [raw or ""]
+        if inputs.get("symbols.md") is None:
+            symbols_text = next((section for section in
+                                 (extract_section(text, "符号") for text in candidates)
+                                 if section), None)
+        if inputs.get("assumptions.md") is None:
+            assumptions_text = next((section for section in
+                                     (extract_section(text, "假设") for text in candidates)
+                                     if section), None)
     return consistency_check.check(
         raw if mode == "md" else None, tex_text,
         glossary=inputs.get("glossary.json"), symbols=inputs.get("symbols.md"),
-        assumptions=inputs.get("assumptions.md"))
+        assumptions=inputs.get("assumptions.md"),
+        symbols_text=symbols_text, assumptions_text=assumptions_text)
 
 
 # ---------------------------------------------------------------- 编译主流程
@@ -470,14 +543,36 @@ def annotate_tex(tex_text):
             "\\\\par\\\\endgroup\n\\\\clearpage\\\\pagestyle{plain}"
             "\\\\cumcmPageMark{cumcm-body}", tex_text, count=1)
     tex_text = appendix_mark.sub(
-        "\\\\clearpage\\\\cumcmPageMark{cumcm-appendix}", tex_text, count=1)
+        "\\\\clearpage\\\\cumcmAppendixNumbering\\\\cumcmPageMark{cumcm-appendix}",
+        tex_text, count=1)
     tex_text = normalize_headings(tex_text)
+    # AI 工具使用声明 / 参考文献 / 附录：无编号章（\section*），不占正文一级章号。
+    tex_text = re.sub(
+        r"\\section\{(参考文献|AI\s*工具使用(?:声明|说明|详情)|附录[^{}]*)\}"
+        r"(?:\\label\{[^}]*\})?",
+        r"\\section*{\1}", tex_text)
+    # 附录子节编号由 \cumcmAppendixNumbering 自动生成（附录 A / 附录 B）：
+    # 标题里手写的“附录A”前缀剥掉，避免“附录 A 附录A 核心代码”式重复。
+    app_pos = tex_text.find("\\cumcmAppendixNumbering")
+    if app_pos >= 0:
+        tail = tex_text[app_pos:]
+        tail = re.sub(r"\\(subsection|subsubsection)\{\s*附录\s*[A-Z一二三四五六七八九十]+"
+                      r"\s*[　.、：:]?\s*", r"\\\1{", tail)
+        tex_text = tex_text[:app_pos] + tail
     tex_text = normalize_keywords(tex_text)
     # 表格一律锁死原位：符号表等不允许漂到下一页，只在本章留一句“见表”。
     tex_text = re.sub(r"\\begin\{table\}(?:\[[^\]]*\])?", r"\\begin{table}[H]", tex_text)
-    if r"\section*{参考文献}" in tex_text:
+    ref_pos = tex_text.find(r"\section*{参考文献}")
+    if ref_pos >= 0:
         tex_text = tex_text.replace(r"\section*{参考文献}",
                                     "\\section*{参考文献}\\begingroup\\small", 1)
+        # 小字号只作用于文献列表本身：在附录标记或文档结尾处收口。
+        app_pos = tex_text.find("\\cumcmAppendixNumbering")
+        if app_pos > ref_pos:
+            tex_text = tex_text.replace("\\clearpage\\cumcmAppendixNumbering",
+                                        "\\endgroup\\clearpage\\cumcmAppendixNumbering", 1)
+        else:
+            tex_text = tex_text.replace("\\end{document}", "\\endgroup\\end{document}", 1)
 
     # pandoc 会在每张表前插 \needspace{5.2cm} 防止表被劈开，但实测它会把
     # 明明放得下的符号表整块顶到下一页，留下大半页空白（国奖稿不允许）。
@@ -537,8 +632,10 @@ def normalize_keywords(tex_text):
     words = re.sub(r"[；;、]", "\u3000\u3000", words)
     words = re.sub(r"[ \t]*\n[ \t]*", "", words)
     words = re.sub(r"[\u3000 ]{2,}", "\u3000\u3000", words).strip(" \u3000")
+    # 标签后固定 1 个全角空格、词间固定 2 个全角空格：源稿里多写的空格已被
+    # KEYWORDS_LABEL 吞掉，这里不再叠加，杜绝“关键词：”后 3–4 汉字宽的留白。
     label = "\\vspace{12pt}\n\\noindent\\textbf{关键词：}"
-    return head + label + ("\u3000\u3000" if words else "") + words + rest
+    return head + label + ("\u3000" if words else "") + words + rest
 
 
 def pandoc_to_tex(markdown, tex, workdir, ctex):
@@ -581,6 +678,7 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
         if r"\begin{document}" not in raw:
             raise ValueError("paper.tex 需要一个完整的 LaTeX 文档（含 \\begin{document}）")
     expanded, bindings = expand_claims(raw, manifest)
+    expanded, quote_warnings = normalize_quotes(expanded)
 
     names = ("paper.tex", "paper.pdf") if mode == "tex" else ("paper.md", "paper.tex", "paper.pdf")
     files = {name: out / name for name in names}
@@ -648,6 +746,7 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
         files["paper.pdf"].write_bytes(pdf.read_bytes())
 
     warnings = review_warnings(expanded, raw_abstract)
+    warnings.extend(quote_warnings)
     warnings.extend(layout_warnings(files["paper.tex"].read_text(encoding="utf-8"), raw_abstract))
     if quality_gate is not None:
         warnings.extend(quality_gate.check(

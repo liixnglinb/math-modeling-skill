@@ -232,6 +232,141 @@ def test_consistency_check(isolated):
     assert {"citation_undefined", "bibliography_orphan"} <= kinds, kinds
 
 
+def test_quote_normalization():
+    """引号配对：直引号/错配右引号自动纠正，代码与公式不动，「」混用告警；关键词间距固定。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paper_quotes", SCRIPTS / "paper.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    text, warnings = mod.normalize_quotes('他说"你好"，又补了一句"再见"。')
+    assert text == "他说“你好”，又补了一句“再见”。", text
+    assert not warnings
+    text, _ = mod.normalize_quotes("错配的右引号”你好“必须纠正。")
+    assert "“你好”" in text, text
+    protected = '行内 `"code"` 不动。\n\n```python\ns = "raw"\n```\n\n公式 $"x"$ 也不动。'
+    text, _ = mod.normalize_quotes(protected)
+    assert text == protected, text
+    text, warnings = mod.normalize_quotes("直角引号「甲」与弯引号“乙”混用。")
+    assert {item["type"] for item in warnings} == {"quote_style_mixed"}, warnings
+    yaml = '---\ntitle: "应急配送"\n---\n\n正文"甲"。'
+    text, _ = mod.normalize_quotes(yaml)
+    assert text.startswith('---\ntitle: "应急配送"\n---'), "YAML 语法引号不能被改写"
+    assert "“甲”" in text, text
+    tex = "\\textbf{关键词：}\u3000\u3000\u3000甲\u3000\u3000乙\u3000\u3000丙\n\n下一段"
+    out = mod.normalize_keywords(tex)
+    assert "\\textbf{关键词：}\u3000甲\u3000\u3000乙\u3000\u3000丙" in out, out
+
+
+def test_caption_syntax():
+    """Pandoc 风格“: 标题”表题行必须被拦截；规范表题放行。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paper_caption", SCRIPTS / "paper.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    base = ("# 摘要\n\n正文。\n\n<!-- cumcm:body -->\n\n# 问题重述\n\n"
+            "| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n"
+            "{caption}\n\n<!-- cumcm:appendix -->\n\n# 附录\n\n代码。")
+    mod.validate_markdown(base.format(caption="表 1  规范表题"))
+    try:
+        mod.validate_markdown(base.format(caption=": Pandoc 风格表题"))
+    except ValueError as exc:
+        assert "表题" in str(exc), exc
+    else:
+        raise AssertionError("Pandoc 风格表题行未被拦截")
+
+
+def test_figure_table_range():
+    """图表引用越界/跳号是 error：正文引表 9 但只有 1 张表，必须阻塞。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("consistency_range", SCRIPTS / "consistency_check.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    md = "# 摘要\n\n如表 9 所示。\n\n<!-- cumcm:body -->\n\n# 模型建立\n\n见表 9。\n"
+    tex = "\\begin{longtable}[]{@{}ll@{}}\n甲 & 乙\\\\\n\\end{longtable}\n"
+    findings = mod.check(markdown=md, tex=tex)
+    hit = next(item for item in findings if item["type"] == "figure_table_ref_range")
+    assert hit["severity"] == "error" and hit["over"] == [9] and hit["actual"] == 1, hit
+    skipped = "# 正文\n\n表 1  甲\n\n| a |\n| --- |\n| 1 |\n\n表 3  乙\n\n| a |\n| --- |\n| 2 |\n"
+    findings = mod.check(markdown=skipped)
+    assert any(item["type"] == "figure_table_ref_range" and item.get("sequence") == [1, 3]
+               for item in findings), findings
+    clean = "# 正文\n\n如表 1 所示。\n\n表 1  甲\n\n| a |\n| --- |\n| 1 |\n"
+    assert not mod.check(markdown=clean, tex=tex), "编号在界内不应报错"
+
+
+def test_bib_and_abstract_purity():
+    """书目末尾括号自述、摘要里的赛事名/年份/源码文件名都要被告警。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gate_purity", SCRIPTS / "quality_gate.py")
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    md = ("# 摘要\n\n本文方法见 src/solve.py。\n\n<!-- cumcm:body -->\n\n# 模型建立\n\n正文。\n\n"
+          "# 参考文献\n\n[1] 测试资料。（本文借鉴其分层思路）\n[2] 另一资料。\n")
+    kinds = {item["type"] for item in gate.check(markdown=md)}
+    assert "bib_inline_comment" in kinds, kinds
+    assert "abstract_contamination" in kinds, kinds
+    md2 = ("# 摘要\n\n本文以 2026 年高教社杯全国大学生数学建模竞赛 C 题为背景。\n\n"
+           "<!-- cumcm:body -->\n\n# 模型建立\n\n正文。\n\n"
+           "# 参考文献\n\n[1] 测试资料。\n")
+    kinds = {item["type"] for item in gate.check(markdown=md2)}
+    assert "abstract_contamination" in kinds, kinds
+    assert "bib_inline_comment" not in kinds, kinds
+    clean = ("# 摘要\n\n本文针对应急配送问题建立整数规划模型。\n\n<!-- cumcm:body -->\n\n"
+             "# 模型建立\n\n正文。\n\n# 参考文献\n\n[1] 测试资料。\n")
+    kinds = {item["type"] for item in gate.check(markdown=clean)}
+    assert "abstract_contamination" not in kinds and "bib_inline_comment" not in kinds, kinds
+
+
+def test_appendix_numbering(isolated):
+    """AI 声明/参考文献/附录无编号居中；附录子节显示“附录 A/B”，不继承“10.1”。"""
+    folder = isolated / "appendix"
+    shutil.copytree(EXAMPLES / "optimization", folder, ignore=shutil.ignore_patterns("build", "*.pdf"))
+    paper = folder / "paper.md"
+    text = paper.read_text(encoding="utf-8")
+    assert "# 附录" in text
+    text = text.rstrip() + "\n\n## 复现代码\n\n核心求解代码见支撑材料。\n\n## 数据清单\n\n题给数据与口径说明。\n"
+    paper.write_text(text, encoding="utf-8")
+    cli(SCRIPTS / "paper.py", paper, folder / "claims.json", "--out", folder / "build")
+    report = load(folder / "build" / "paper-audit.json")
+    assert all(report["checks"].values()), report["checks"]
+    tex = (folder / "build" / "paper.tex").read_text(encoding="utf-8")
+    assert "\\cumcmAppendixNumbering" in tex, "附录编号重置宏缺失"
+    assert re.search(r"\\section\*\{附录[^{}]*\}", tex), "附录章必须无编号"
+    assert re.search(r"\\section\*\{AI\s*工具使用[^{}]*\}", tex), "AI 声明章必须无编号"
+    assert not re.search(r"\\section\{(参考文献|AI\s*工具使用|附录)", tex), "不得占用正文一级章号"
+    import pymupdf
+    with pymupdf.open(folder / "build" / "paper.pdf") as doc:
+        full = re.sub(r"\s+", "", "".join(page.get_text() for page in doc))
+    assert "附录A复现代码" in full, "附录子节应显示为 附录 A"
+    assert "附录B数据清单" in full, "第二个附录子节应显示为 附录 B"
+    assert not re.search(r"\d+\.\d+附录", full), "附录子节继承了正文章号（如 10.1 附录 A）"
+
+
+def test_log_axis():
+    """set_log_axis：次刻度一律不写文字，主刻度是普通数字，draw 不产生叠字。"""
+    import importlib.util
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.ticker import NullFormatter, ScalarFormatter
+    spec = importlib.util.spec_from_file_location("plot_style_log",
+                                                  SCRIPTS.parent / "assets" / "plot_style.py")
+    style = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(style)
+    fig, ax = plt.subplots()
+    ax.plot([1, 10, 100, 1000], [1, 2, 3, 4])
+    style.set_log_axis(ax, axis="x")
+    assert isinstance(ax.xaxis.get_major_formatter(), ScalarFormatter)
+    assert isinstance(ax.xaxis.get_minor_formatter(), NullFormatter)
+    fig.canvas.draw()
+    assert all(not label.get_text() for label in ax.xaxis.get_minorticklabels()), "次刻度不许有文字"
+    assert not any("×" in label.get_text() for label in ax.xaxis.get_majorticklabels()), "主刻度不许科学计数法"
+    style.set_log_axis(ax, axis="y", ticks=[1, 2, 3, 4])
+    fig.canvas.draw()
+    assert [label.get_text() for label in ax.yaxis.get_majorticklabels() if label.get_text()]
+    plt.close(fig)
+
+
 def test_handwritten_filter(isolated):
     """裸数字扫描：年份/编号/常数/题给设定不误杀，结果数值与百分比必须捕获。"""
     import importlib.util
@@ -423,6 +558,12 @@ def main():
         test_layout_audit(isolated)
         test_quality_gate(isolated)
         test_consistency_check(isolated)
+        test_quote_normalization()
+        test_caption_syntax()
+        test_figure_table_range()
+        test_bib_and_abstract_purity()
+        test_appendix_numbering(isolated)
+        test_log_axis()
         test_handwritten_filter(isolated)
         test_heading_style_parity()
         test_lualatex_probe()
@@ -433,8 +574,9 @@ def main():
         assert backend["detail"].startswith(("html", "tikz")), backend
     print("Two papers reproduced; missing materials, infeasibility, changed numbers and overlap verified.")
     print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
-          "handwritten-number filter, heading parity, lualatex probe/fallback, flowchart backend, "
-          "engine fallback and AI-disclosure whitelist verified.")
+          "quote pairing, caption syntax, figure/table range, bib/abstract purity, appendix numbering, "
+          "log-axis formatter, handwritten-number filter, heading parity, lualatex probe/fallback, "
+          "flowchart backend, engine fallback and AI-disclosure whitelist verified.")
 
 
 if __name__ == "__main__":

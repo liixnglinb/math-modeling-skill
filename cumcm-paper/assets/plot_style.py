@@ -163,6 +163,30 @@ def annotate_peak(ax, x, y, fmt="峰值 {y:.0f}", **kwargs):
     return annotate_point(ax, x, y, text, **kwargs)
 
 
+def set_log_axis(ax, axis="x", ticks=None):
+    """对数轴防叠字封装：主刻度写普通数字，次刻度一律不写文字。
+
+    对数轴默认会给次刻度也标科学计数法（3×10¹ 4×10¹ 50 挤成一团）；
+    这里强制 ScalarFormatter + NullFormatter 关掉次刻度文字。
+    ``ticks`` 给定时用固定主刻度（如 [1, 10, 100, 1000]）。
+    """
+    from matplotlib.ticker import FixedLocator, LogLocator, NullFormatter, ScalarFormatter
+    if axis == "x":
+        ax.set_xscale("log")
+        a = ax.xaxis
+    else:
+        ax.set_yscale("log")
+        a = ax.yaxis
+    if ticks is not None:
+        a.set_major_locator(FixedLocator(list(ticks)))
+    else:
+        a.set_major_locator(LogLocator(base=10.0, numticks=12))
+    a.set_major_formatter(ScalarFormatter())
+    a.set_minor_locator(LogLocator(base=10.0, subs="auto", numticks=12))
+    a.set_minor_formatter(NullFormatter())
+    return a
+
+
 def finalize_figure(fig, path, also_png=False, dpi=DPI, pad_inches=0.12, constrained=True):
     """保存矢量 PDF（LaTeX 首选）；``also_png=True`` 时再出一张 300 DPI 预览图。"""
     path = Path(path)

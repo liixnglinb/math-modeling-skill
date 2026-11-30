@@ -13,7 +13,9 @@ import re
 CHECK_TYPES = (
     "term_alias", "bibliography_orphan", "citation_undefined",
     "bibliography_sequence", "symbol_unregistered", "assumption_consistency_review",
+    "figure_table_ref_range",
 )
+ERROR_TYPES = {"term_alias", "figure_table_ref_range"}
 REF_MD = re.compile(r"^#{1,6}\s*参\s*考\s*文\s*献[^\n]*$", re.M)
 REF_TEX = re.compile(r"\\section\*?\{\s*参\s*考\s*文\s*献\s*\}|\\begin\{thebibliography\}")
 APPENDIX = "<!-- cumcm:appendix -->"
@@ -33,8 +35,8 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def finding(kind, note, **extra):
-    return dict(type=kind, severity="error" if kind == "term_alias" else "warning",
+def finding(type_name, note, **extra):
+    return dict(type=type_name, severity="error" if type_name in ERROR_TYPES else "warning",
                 note=note, **extra)
 
 
@@ -209,7 +211,10 @@ def symbol_tokens(text):
 
 
 def registered_symbols(path):
-    text = Path(path).read_text(encoding="utf-8-sig")
+    return registered_symbols_text(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def registered_symbols_text(text):
     registered = set()
     for span in math_spans(text):
         registered.update(symbol_tokens(span))
@@ -228,10 +233,11 @@ def registered_symbols(path):
     return registered
 
 
-def symbol_check(text, symbols_path, minimum=3):
-    if symbols_path is None:
+def symbol_check(text, symbols_path, minimum=3, symbols_text=None):
+    if symbols_path is None and symbols_text is None:
         return []
-    registered = registered_symbols(symbols_path)
+    registered = (registered_symbols(symbols_path) if symbols_path is not None
+                  else registered_symbols_text(symbols_text))
     counts = {}
     for span in math_spans(paper_only(text)):
         for token in symbol_tokens(span):
@@ -243,15 +249,16 @@ def symbol_check(text, symbols_path, minimum=3):
     ordered = dict(sorted(missing.items(), key=lambda item: (-item[1], item[0])))
     return [finding(
         "symbol_unregistered",
-        "以下高频数学符号未在 symbols.md 登记（按底名归并）：" +
+        "以下高频数学符号未在符号表登记（symbols.md 或 model_plan/paper 对应章节，按底名归并）：" +
         "、".join(f"{name}（{count} 次）" for name, count in ordered.items()),
         symbols=ordered)]
 
 
-def assumption_check(text, assumptions_path):
-    if assumptions_path is None:
+def assumption_check(text, assumptions_path, assumptions_text=None):
+    if assumptions_path is None and assumptions_text is None:
         return []
-    assumptions = Path(assumptions_path).read_text(encoding="utf-8-sig")
+    assumptions = (Path(assumptions_path).read_text(encoding="utf-8-sig")
+                   if assumptions_path is not None else assumptions_text)
     ids = set(re.findall(r"\bA\d+\b", assumptions))
     ids.update(re.sub(r"[ \t]+", "", item)
                for item in re.findall(r"假设[ \t]*\d+", assumptions))
@@ -273,16 +280,52 @@ def assumption_check(text, assumptions_path):
         "、".join(missing), assumptions=missing)]
 
 
+def figure_table_check(markdown, tex):
+    """图表引用编号越界/跳号硬检查：引用表 13 但全篇只有 12 张表，直接阻塞交付。"""
+    text = markdown if markdown is not None else tex
+    if not text:
+        return []
+    body = paper_only(text)
+    refs = {"图": set(), "表": set()}
+    for kind, number in re.findall(r"(图|表)\s*(\d+)", body):
+        refs[kind].add(int(number))
+    if tex:
+        counts = {"表": len(re.findall(r"\\begin\{longtable\}|\\begin\{tabularx\}", tex)),
+                  "图": len(re.findall(r"\\includegraphics", tex))}
+    else:
+        counts = {"表": len(re.findall(r"^\s*表\s*\d+", body, re.M)),
+                  "图": len(re.findall(r"!\[", body))}
+    findings = []
+    for kind in ("图", "表"):
+        over = sorted(number for number in refs[kind] if number > counts[kind])
+        if over:
+            findings.append(finding(
+                "figure_table_ref_range",
+                f"正文引用{kind} " + "、".join(map(str, over)) +
+                f" 越界：全篇实际只有 {counts[kind]} 张{kind}。修正引用或补齐图表，禁止带错交付。",
+                kind=kind, over=over, actual=counts[kind]))
+    if markdown is not None:
+        for kind, pattern in (("表", r"^\s*表\s*(\d+)"), ("图", r"!\[\s*图\s*(\d+)")):
+            numbers = sorted({int(item) for item in re.findall(pattern, body, re.M)})
+            if numbers and numbers != list(range(1, len(numbers) + 1)):
+                findings.append(finding(
+                    "figure_table_ref_range",
+                    f"{kind}题编号跳号或重号：实际序列 {numbers}，必须从 1 连续编号。",
+                    kind=kind, sequence=numbers))
+    return findings
+
+
 def check(markdown=None, tex=None, glossary=None, symbols=None, assumptions=None,
-          min_symbol_count=3):
+          min_symbol_count=3, symbols_text=None, assumptions_text=None):
     if markdown is None and tex is None:
         raise ValueError("Provide markdown or tex")
     text = markdown if markdown is not None else tex
     findings = []
     findings.extend(reference_check(markdown, tex))
     findings.extend(terminology_check(text, glossary))
-    findings.extend(symbol_check(text, symbols, min_symbol_count))
-    findings.extend(assumption_check(text, assumptions))
+    findings.extend(symbol_check(text, symbols, min_symbol_count, symbols_text))
+    findings.extend(assumption_check(text, assumptions, assumptions_text))
+    findings.extend(figure_table_check(markdown, tex))
     return findings
 
 

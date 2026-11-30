@@ -65,6 +65,20 @@ def pdf_text_and_meta(path):
     return text, meta
 
 
+def excluded_rel(rel):
+    """打包与存档一律排除的临时/冗余产物（相对项目根的 posix 路径）。"""
+    parts = rel.split("/")
+    if "__pycache__" in parts or rel.endswith(".pyc"):
+        return True
+    if re.fullmatch(r"build/_[^/]*\.png", rel):
+        return True
+    if re.fullmatch(r"figures/_v_[^/]*\.png", rel):
+        return True
+    if re.match(r"logs/[^/]+-artifacts/before/", rel):
+        return True
+    return False
+
+
 def collect_support(project):
     """Source code, results, figures, own data, and the AI detail sheet."""
     files = []
@@ -77,7 +91,8 @@ def collect_support(project):
     for name in ("AI工具使用详情.pdf",):
         if (project / name).is_file():
             files.append(project / name)
-    return sorted(set(files))
+    return sorted({f for f in set(files)
+                   if not excluded_rel(f.relative_to(project).as_posix())})
 
 
 def main():
@@ -120,7 +135,13 @@ def main():
         print("No supporting materials found; paper appendix should state 本论文没有支撑材料.")
 
     # 3. Full process archive (kept internally, not submitted).
-    shutil.copytree(project, archive, dirs_exist_ok=True)
+    # 临时渲染图、pycache 与冗余历史 before/ 快照不进存档，避免存档膨胀。
+    def archive_ignore(folder, names):
+        base = Path(folder).resolve().relative_to(project)
+        return {name for name in names
+                if excluded_rel((base / name).as_posix())}
+
+    shutil.copytree(project, archive, dirs_exist_ok=True, ignore=archive_ignore)
 
     # 4. Self-checks.
     for label, path in (("参赛论文.pdf", submit_paper), ("支撑材料.zip", zip_path)):

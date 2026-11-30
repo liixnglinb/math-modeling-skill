@@ -115,6 +115,12 @@
 \renewcommand{\thesection}{\cumcmcn{\value{section}}}
 \renewcommand{\thesubsection}{\arabic{section}.\arabic{subsection}}
 \renewcommand{\thesubsubsection}{\arabic{section}.\arabic{subsection}.\arabic{subsubsection}}
+% 附录编号：与 layout.tex 同款，paper.py 在附录标记处调用。
+\newcommand{\cumcmAppendixNumbering}{%
+  \setcounter{section}{0}\setcounter{subsection}{0}\setcounter{subsubsection}{0}%
+  \renewcommand{\thesubsection}{附录 \Alph{subsection}}%
+  \renewcommand{\thesubsubsection}{附录 \Alph{subsection}.\arabic{subsubsection}}%
+}
 % pandoc 的 article 模板会把 secnumdepth 压到 -\maxdimen，这里恢复三级编号。
 \setcounter{secnumdepth}{3}
 % 精简容器可能连 titlesec 都没有：有则用 titlesec，无则用 \@startsection

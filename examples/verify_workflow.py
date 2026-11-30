@@ -130,9 +130,20 @@ def verify(root):
              "| --- | --- | --- | --- | --- |\n" + row)
     text("rebuttal.md", table)
     workflow("complete", 8, expected=1, contains="Secondary isolated review required")
+    # 脚本冒充隔离子 Agent：second_reviewer 写脚本路径直接拦截。
+    text("rebuttal.md", table.replace(
+        "# Rebuttal\n\n", "# Rebuttal\n\nsecond_review_status: pass\n"
+        "second_reviewer: src/recheck.py\nsecond_review_scope: CRITICAL-1\n\n"))
+    workflow("complete", 8, expected=1, contains="不能是脚本或文件路径")
+    # 注明隔离但缺 PDF 视觉抽检：同样拦截。
     text("rebuttal.md", table.replace(
         "# Rebuttal\n\n", "# Rebuttal\n\nsecond_review_status: pass\n"
         "second_reviewer: 全新上下文隔离复核子 Agent\nsecond_review_scope: CRITICAL-1\n\n"))
+    workflow("complete", 8, expected=1, contains="PDF 视觉抽检")
+    text("rebuttal.md", table.replace(
+        "# Rebuttal\n\n", "# Rebuttal\n\nsecond_review_status: pass\n"
+        "second_reviewer: 全新上下文隔离复核子 Agent（含 PDF 视觉抽检）\n"
+        "second_review_scope: CRITICAL-1\n\n"))
     workflow("complete", 8)
     workflow("confirm", "results", "--record", "模拟测试中已确认最终结果。")
     render_and_scan()
