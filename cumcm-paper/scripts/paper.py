@@ -609,7 +609,89 @@ def annotate_tex(tex_text):
         return ("\\begin{longtable}[]{@{\\hspace{1.2em}\\extracolsep{\\fill}}" +
                 "c" * len(match.group(1)) + "@{\\hspace{1.2em}}}")
 
-    return continued_footer(spec.sub(center_columns, tex_text))
+    return continued_footer(dualize_key_value_tables(
+        spec.sub(center_columns, tex_text)))
+
+
+# 两列键值表：单格超过这个字数就当成“说明型长文本表”，不做左右对排。
+DUAL_TABLE_MAX_CELL = 24
+DUAL_TABLE = re.compile(
+    r"\\begin\{longtable\}\[\]\{@\{\\hspace\{1\.2em\}\\extracolsep\{\\fill\}\}"
+    r"cc@\{\\hspace\{1\.2em\}\}\}(.*?)\\end\{longtable\}", re.S)
+
+
+def dual_cell_weight(cell):
+    """单元格“可见字数”：去掉 \\textasciitilde 一类命令与花括号后按字符计。"""
+    text = re.sub(r"\\[a-zA-Z]+\s*", "~", cell)
+    return len(text.replace("{", "").replace("}", ""))
+
+
+def dualize_key_value_tables(tex_text):
+    """两列键值表改成左右并排对偶表，中间一行双竖线分隔。
+
+    一行只有“参数 | 取值”两条时，铺满版心会中间空一大片；拆成左右两组键值
+    （左半在前、右半在后），中间用 `||` 双竖线分隔，版心填满且一屏多装一倍参数。
+    只处理 ≥4 行、每行恰好两格、单格 ≤24 字的两列表；表头两格复制成四格，
+    行数为奇数时右半最后补空格。
+    """
+
+    def convert(match):
+        body = match.group(1)
+        lines = body.split("\n")
+        header_index, data_positions = None, []
+        # pandoc 的表结构：\endhead 之后紧跟 \bottomrule…\endlastfoot 页脚块，
+        # 数据行从 \endlastfoot 之后才开始，逐行扫描要跳过这段控制行。
+        state, saw_head, saw_foot = "pre", False, False
+        for index, line in enumerate(lines):
+            text = line.strip()
+            if not text:
+                continue
+            if text.startswith("\\endhead"):
+                state, saw_head = "foot", True
+                continue
+            if text.startswith("\\endlastfoot"):
+                state, saw_foot = "data", True
+                continue
+            if text.startswith(("\\toprule", "\\midrule", "\\bottomrule",
+                                "\\caption", "\\label")):
+                continue
+            if state == "pre":
+                if header_index is None and "&" in text:
+                    header_index = index
+            elif state == "data":
+                data_positions.append(index)
+        rows = [lines[index].strip() for index in data_positions]
+        if not (saw_head and saw_foot) or len(rows) < 4 or header_index is None:
+            return match.group(0)
+        cells = []
+        for row in rows:
+            if row.count("&") != 1 or not row.endswith("\\\\"):
+                return match.group(0)
+            left, right = (part.strip() for part in row[:-2].split("&"))
+            if "\\&" in row or dual_cell_weight(left) > DUAL_TABLE_MAX_CELL \
+                    or dual_cell_weight(right) > DUAL_TABLE_MAX_CELL:
+                return match.group(0)
+            cells.append((left, right))
+        header = lines[header_index].strip()
+        labels = [part.strip() for part in header[:-2].split("&")]
+        if len(labels) != 2 or not header.endswith("\\\\"):
+            return match.group(0)
+        half = (len(cells) + 1) // 2
+        merged = []
+        for k in range(half):
+            left = " & ".join(cells[k])
+            right = (" & ".join(cells[k + half]) if k + half < len(cells)
+                     else "\\hspace*{0pt} & ")
+            merged.append("%s & %s \\\\" % (left, right))
+        replaced = {header_index: " & ".join(labels * 2) + " \\\\"}
+        replaced.update({data_positions[k]: merged[k] for k in range(half)})
+        dropped = set(data_positions[half:])
+        new_lines = [replaced.get(index, line)
+                     for index, line in enumerate(lines) if index not in dropped]
+        return ("\\begin{longtable}[]{@{\\hspace{1.2em}\\extracolsep{\\fill}}"
+                "cc||cc@{\\hspace{1.2em}}}" + "\n".join(new_lines) + "\\end{longtable}")
+
+    return DUAL_TABLE.sub(convert, tex_text)
 
 
 def continued_footer(tex_text):
@@ -618,12 +700,13 @@ def continued_footer(tex_text):
     下一页的 \\endhead 保留顶线 + 重复表头 + 中线（pandoc 已提供）。
     """
     spec = re.compile(r"\\begin\{longtable\}\[\]\{@\{\\hspace\{1\.2em\}"
-                      r"\\extracolsep\{\\fill\}\}(c+)@\{\\hspace\{1\.2em\}\}\}")
+                      r"\\extracolsep\{\\fill\}\}([c|]+)@\{\\hspace\{1\.2em\}\}\}")
     pattern = re.compile(r"\\bottomrule\\noalign\{\}(\s*)\\endlastfoot")
     pieces, last = [], 0
     for match in pattern.finditer(tex_text):
         columns = spec.findall(tex_text[:match.start()])
-        n = len(columns[-1]) if columns else 1
+        # 列数按列声明里的 c 个数算（两列对偶表多一段 ||，不能直接取长度）。
+        n = columns[-1].count("c") if columns else 1
         ws = match.group(1)
         pieces.append(tex_text[last:match.start()])
         pieces.append("\\bottomrule\\noalign{}" + ws +

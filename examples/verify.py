@@ -399,6 +399,45 @@ def test_figure_routing_assets():
     print("figure routing assets + annotation headroom: ok")
 
 
+def test_dual_key_value_table():
+    """两列键值表：左右两组对偶 + 中间双竖线；短表与长文本表保持原样。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paper_dual", SCRIPTS / "paper.py")
+    paper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(paper)
+
+    def build(rows):
+        body = "\\begin{longtable}[]{@{\\hspace{1.2em}\\extracolsep{\\fill}}cc@{\\hspace{1.2em}}}\n"
+        body += "\\toprule\\noalign{}\n参数 & 取值 \\\\\n\\midrule\\noalign{}\n\\endhead\n"
+        body += "\\bottomrule\\noalign{}\n\\endlastfoot\n"
+        body += "".join(f"{left} & {right} \\\\\n" for left, right in rows)
+        return body + "\\end{longtable}\n"
+
+    six = [("最大容量", "12 000 kWh"), ("可用电量范围", "1 200~10 800 kWh"),
+           ("最大充放电功率", "5 000 kW"), ("充电效率", "90\\%"),
+           ("放电效率", "90\\%"), ("初始电量", "6 000 kWh")]
+    out = paper.dualize_key_value_tables(build(six))
+    assert "cc||cc" in out, out[:200]
+    assert "参数 & 取值 & 参数 & 取值" in out
+    assert "最大容量 & 12 000 kWh & 充电效率 & 90\\%" in out
+    assert "最大充放电功率 & 5 000 kW & 初始电量 & 6 000 kWh" in out
+    rows = [l for l in out.splitlines()
+            if l.count(" & ") == 3 and l.endswith("\\\\") and "参数 & 取值" not in l]
+    assert len(rows) == 3, out   # 3 行数据，不再多出空位置
+
+    five = six[:5]
+    out = paper.dualize_key_value_tables(build(five))
+    assert "cc||cc" in out and "\\hspace*{0pt}" in out, "奇数行右半末格应留空"
+
+    long_cell = [("口径说明", "这是一段明显超过二十四个字的说明文字用于验证脚本不拆分长文本表"),
+                 ("数据来源", "题给附件"), ("处理方式", "按小时对齐"), ("备注", "无")]
+    assert paper.dualize_key_value_tables(build(long_cell)).count("||") == 0
+
+    short = build(six[:2])
+    assert paper.dualize_key_value_tables(short).count("||") == 0, "不足 4 行不拆"
+    print("dual key-value table: ok")
+
+
 def test_heading_and_caption_style():
     """一级标题去冒号+1em 空格；图表题五号加粗居中；摘要逗号引导；假设 1. 2. 3. 编号。"""
     import importlib.util
@@ -770,6 +809,7 @@ def main():
         test_ai_and_references(isolated)
         test_log_axis()
         test_figure_routing_assets()
+        test_dual_key_value_table()
         test_heading_and_caption_style()
         test_continued_footer()
         test_generic_citation_gate()
