@@ -110,21 +110,41 @@ def _pair_quotes(segment):
     return segment
 
 
-def normalize_quotes(text):
-    """返回 (规范化文本, 告警列表)。代码块、行内代码、公式内的引号一律不动。"""
+def _map_unprotected(text, fn):
+    """只对代码块、行内代码、公式、YAML 之外的正文应用 fn。"""
     pieces, last = [], 0
     for match in QUOTE_PROTECTED.finditer(text):
-        pieces.append(_pair_quotes(text[last:match.start()]))
+        pieces.append(fn(text[last:match.start()]))
         pieces.append(match.group(0))
         last = match.end()
-    pieces.append(_pair_quotes(text[last:]))
-    result = "".join(pieces)
+    pieces.append(fn(text[last:]))
+    return "".join(pieces)
+
+
+def normalize_quotes(text):
+    """返回 (规范化文本, 告警列表)。代码块、行内代码、公式内的引号一律不动。"""
+    result = _map_unprotected(text, _pair_quotes)
     warnings = []
     if "「" in result or "」" in result:
         warnings.append({"type": "quote_style_mixed",
                          "note": "正文混用直角引号「」：全篇统一为中文弯引号“”，"
                                  "paper.py 只自动配对直引号，直角引号请手工替换。"})
     return result, warnings
+
+
+def style_captions_markdown(text):
+    """图/表题（“表 1  标题”双空格独立行）→ 五号加粗居中、无冒号的 raw LaTeX 块。
+
+    只认双空格分隔的规范表题/图题行，正文里“表 1 给出……”这类单空格句子不动。
+    """
+    def wrap(match):
+        kind, number, title = match.group(1), match.group(2), match.group(3).strip()
+        title = re.sub(r"^[：:]\s*", "", title)
+        return ("```{=latex}\n{\\centering\\small\\bfseries %s %s\\hspace{1em}%s\\par}\n```\n"
+                % (kind, number, title))
+
+    return _map_unprotected(
+        text, lambda segment: re.sub(r"(?m)^(表|图)[ \t]*(\d+)[ \t]{2,}([^\n]+)$", wrap, segment))
 
 
 def digest(path):
@@ -393,8 +413,8 @@ def pdf_structure(pdf, aux, latex, backend):
 def layout_warnings(tex_text, abstract):
     """版式静态审计：不判失败，但会把违反版式规范的位置逐条列出来。"""
     warnings = []
-    specs = re.findall(r"\\begin\{longtable\}\[\]\{@\{\\extracolsep\{\\fill\}\}([lcr]+)@\{\}",
-                       tex_text)
+    specs = re.findall(r"\\begin\{longtable\}\[\]\{@\{\\hspace\{1\.2em\}"
+                       r"\\extracolsep\{\\fill\}\}([lcr]+)@\{\\hspace\{1\.2em\}\}", tex_text)
     specs += re.findall(r"\\begin\{tabularx\}\{[^}]*\}\{([^}]*)\}", tex_text)
     for spec in specs:
         if spec.count("c") >= 5:
@@ -422,8 +442,8 @@ def layout_warnings(tex_text, abstract):
                     break
     if abstract and "针对问题" not in abstract:
         warnings.append({"type": "abstract_question_lead",
-                         "note": "摘要每问用加粗的“针对问题 1，”开头（连“针对”一起加粗，逗号衔接），"
-                                 "每问 3–4 行、只留模型+方法+绑定数字；核心模型名与关键结果数字适度加粗。"})
+                         "note": "摘要每问用加粗的“针对问题 1，”开头（连“针对”一起加粗，中文逗号衔接），"
+                                 "每问 3–5 行、只留模型+方法+绑定数字；核心模型名与主结论数字适度加粗。"})
     for block in re.findall(r"\\section\{[^}]*模型评价[^}]*\}(.*?)"
                             r"(?=\\section\*?\{|\\clearpage|\\end\{document\})",
                             tex_text, re.S):
@@ -524,6 +544,8 @@ def consistency_findings(raw, mode, tex_text, inputs):
 
 def annotate_tex(tex_text):
     """对转出的 tex 做版式后处理：摘要标题、关键词、标题编号、三线表、页码起点。"""
+    # 图注 \caption{图 1 …} 里手写的“图 1”前缀与自动编号重复，剥掉只留标题文字。
+    tex_text = re.sub(r"\\caption\{(?:图|表)\s*\d+\s*[：:]?\s*", r"\\caption{", tex_text)
     tex_text = re.sub(r"\\section\{\s*摘\s*要\s*\}(\\label\{[^}]*\})?", r"\\cumcmabstract",
                       tex_text, count=1)
     # 首页不编页码、正文从 1 起：page 计数器在正文处重置，但 aux 里仍记物理页号，
@@ -578,25 +600,41 @@ def annotate_tex(tex_text):
     # 明明放得下的符号表整块顶到下一页，留下大半页空白（国奖稿不允许）。
     # longtable 自带 \endhead 会续排表头，撕开也比留白页好看，故整段删掉。
     tex_text = re.sub(r"\\needspace\{[^}]*\}", "", tex_text)
-    # 跨页表格：pandoc 只给 \endlastfoot 收尾，中间页的表格片段就没有底线，
-    # 翻页后成了一张"开口"的表。补一个 \endfoot（内容同样是 \bottomrule），
-    # 让每一页的片段都自带顶线 + 表头 + 底线。
-    tex_text = re.sub(
-        r"\\bottomrule\\noalign\{\}(\s*)\\endlastfoot",
-        "\\\\bottomrule\\\\noalign{}\\1\\\\endfoot\n\\\\bottomrule\\\\noalign{}\\1"
-        "\\\\endlastfoot",
-        tex_text)
-    tex_text = tex_text.replace(r"\begin{longtable}[]{@{}",
-                                r"\begin{longtable}[]{@{\extracolsep{\fill}}")
-    # pandoc 的列声明以 "{@{}lll@{}}" 结尾（两个右括号）：整段吃掉再重建，避免多一个 }。
-    spec = re.compile(r"\\begin\{longtable\}\[\]\{@\{\\extracolsep\{\\fill\}\}"
-                      r"([lcr]+)@\{\}\}")
+    # 三线表：横线顶满版心，但首列左侧与末列右侧留对称 1.2em 内边距，
+    # 文字不贴横线两端；\extracolsep{\fill} 把中间列拉开撑满版心。
+    tex_text = tex_text.replace(
+        r"\begin{longtable}[]{@{}",
+        r"\begin{longtable}[]{@{\hspace{1.2em}\extracolsep{\fill}}")
+    spec = re.compile(r"\\begin\{longtable\}\[\]\{@\{\\hspace\{1\.2em\}"
+                      r"\\extracolsep\{\\fill\}\}([lcr]+)@\{\}\}")
 
     def center_columns(match):
-        return ("\\begin{longtable}[]{@{\\extracolsep{\\fill}}" +
-                "c" * len(match.group(1)) + "@{}}")
+        return ("\\begin{longtable}[]{@{\\hspace{1.2em}\\extracolsep{\\fill}}" +
+                "c" * len(match.group(1)) + "@{\\hspace{1.2em}}}")
 
-    return spec.sub(center_columns, tex_text)
+    return continued_footer(spec.sub(center_columns, tex_text))
+
+
+def continued_footer(tex_text):
+    """跨页三线表：非末页底线下方右对齐五号“续下页”，末页只画底线。
+
+    下一页的 \\endhead 保留顶线 + 重复表头 + 中线（pandoc 已提供）。
+    """
+    spec = re.compile(r"\\begin\{longtable\}\[\]\{@\{\\hspace\{1\.2em\}"
+                      r"\\extracolsep\{\\fill\}\}(c+)@\{\\hspace\{1\.2em\}\}\}")
+    pattern = re.compile(r"\\bottomrule\\noalign\{\}(\s*)\\endlastfoot")
+    pieces, last = [], 0
+    for match in pattern.finditer(tex_text):
+        columns = spec.findall(tex_text[:match.start()])
+        n = len(columns[-1]) if columns else 1
+        ws = match.group(1)
+        pieces.append(tex_text[last:match.start()])
+        pieces.append("\\bottomrule\\noalign{}" + ws +
+                      "\\multicolumn{" + str(n) + "}{r}{\\small 续下页}\\\\\n"
+                      "\\endfoot\n\\bottomrule\\noalign{}" + ws + "\\endlastfoot")
+        last = match.end()
+    pieces.append(tex_text[last:])
+    return "".join(pieces)
 
 
 # 标题里手写的编号（“一、”“5.1 ”）在自动编号下会重复：统一剥掉，由模板编号。
@@ -608,6 +646,8 @@ def normalize_headings(tex_text):
 
     def section(match):
         title = HEADING_NUMBER.sub("", match.group(2)).strip()
+        # “问题一：模型建立与求解” → “问题一模型建立与求解”：一级标题里不留冒号。
+        title = re.sub(r"(问题[一二三四五六七八九十\d]+)\s*[：:]\s*", r"\1", title)
         return f"\\{match.group(1)}{{{title}}}"
 
     tex_text = re.sub(r"\\(section|subsection|subsubsection)\{([^{}]*)\}", section, tex_text)
@@ -679,6 +719,8 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
             raise ValueError("paper.tex 需要一个完整的 LaTeX 文档（含 \\begin{document}）")
     expanded, bindings = expand_claims(raw, manifest)
     expanded, quote_warnings = normalize_quotes(expanded)
+    if mode == "md":
+        expanded = style_captions_markdown(expanded)
 
     names = ("paper.tex", "paper.pdf") if mode == "tex" else ("paper.md", "paper.tex", "paper.pdf")
     files = {name: out / name for name in names}

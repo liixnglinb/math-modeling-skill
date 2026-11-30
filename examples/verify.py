@@ -367,6 +367,64 @@ def test_log_axis():
     plt.close(fig)
 
 
+def test_heading_and_caption_style():
+    """一级标题去冒号+1em 空格；图表题五号加粗居中；摘要逗号引导；假设 1. 2. 3. 编号。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paper_style", SCRIPTS / "paper.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out = mod.normalize_headings("\\section{问题一：模型建立与求解}\\label{x}")
+    assert "\\section{问题一模型建立与求解}" in out, out
+    cap = mod.style_captions_markdown("表 1  符号表\n\n| a |\n| --- |\n| 1 |\n")
+    assert "\\centering\\small\\bfseries 表 1\\hspace{1em}符号表" in cap, cap
+    assert "```{=latex}" in cap, cap
+    prose = "表 1 给出主要结果。\n\n正文继续。"
+    assert mod.style_captions_markdown(prose) == prose, "单空格正文句子不能被当成表题"
+    assets = SCRIPTS.parent / "assets"
+    ctex = (assets / "layout.tex").read_text(encoding="utf-8")
+    assert "aftername={\\hspace{1em}}" in ctex, "一级编号后必须空 1em"
+    lua = (assets / "layout_lualatex.tex").read_text(encoding="utf-8")
+    assert "{\\thesection、}{1em}" in lua and "、\\hspace{1em}" in lua
+    template = (assets / "paper-template.md").read_text(encoding="utf-8")
+    assert "**针对问题 1，**" in template and "**针对问题 2，**" in template
+    assert "# 问题一……模型建立与求解" in template and "# 问题一：" not in template
+    assumptions = template.split("# 模型的假设")[1].split("# 符号说明")[0]
+    assumptions = re.sub(r"<!--.*?-->", "", assumptions, flags=re.S)
+    assert "1. ……" in assumptions and "（1）" not in assumptions, assumptions
+
+
+def test_continued_footer():
+    """跨页三线表：非末页底线下右对齐五号“续下页”，末页仅底线；左右 1.2em 对称留白。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paper_footer", SCRIPTS / "paper.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    tex = ("\\begin{longtable}[]{@{}lll@{}}\n\\toprule\\noalign{}\n甲 & 乙 & 丙\\\\\n"
+           "\\midrule\\noalign{}\n\\endhead\n\\bottomrule\\noalign{}\n\\endlastfoot\n"
+           "1 & 2 & 3\\\\\n\\end{longtable}\n")
+    out = mod.annotate_tex(tex)
+    assert "@{\\hspace{1.2em}\\extracolsep{\\fill}}ccc@{\\hspace{1.2em}}" in out, out
+    assert "\\multicolumn{3}{r}{\\small 续下页}\\\\" in out, out
+    assert "\\endfoot" in out, out
+    lastfoot = out.split("\\endfoot")[1].split("\\endlastfoot")[0]
+    assert "续下页" not in lastfoot, "末页底线不许带续下页"
+
+
+def test_generic_citation_gate():
+    """问题分析里“沿用文献 [1][2] 的假设—建模—检验思路”套话必须被告警。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gate_cite", SCRIPTS / "quality_gate.py")
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    dirty = ("# 问题分析\n\n本文沿用文献 [1][2] 的“假设—建模—检验”思路展开。\n\n"
+             "# 模型建立\n\n正文。")
+    kinds = {item["type"] for item in gate.check(markdown=dirty)}
+    assert "analysis_generic_citation" in kinds, kinds
+    clean = ("# 问题分析\n\n难点在于容量与功率耦合。\n\n# 模型建立\n\n容量约束见文献 [1]。")
+    kinds = {item["type"] for item in gate.check(markdown=clean)}
+    assert "analysis_generic_citation" not in kinds, kinds
+
+
 def test_handwritten_filter(isolated):
     """裸数字扫描：年份/编号/常数/题给设定不误杀，结果数值与百分比必须捕获。"""
     import importlib.util
@@ -564,6 +622,9 @@ def main():
         test_bib_and_abstract_purity()
         test_appendix_numbering(isolated)
         test_log_axis()
+        test_heading_and_caption_style()
+        test_continued_footer()
+        test_generic_citation_gate()
         test_handwritten_filter(isolated)
         test_heading_style_parity()
         test_lualatex_probe()
@@ -575,8 +636,9 @@ def main():
     print("Two papers reproduced; missing materials, infeasibility, changed numbers and overlap verified.")
     print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
           "quote pairing, caption syntax, figure/table range, bib/abstract purity, appendix numbering, "
-          "log-axis formatter, handwritten-number filter, heading parity, lualatex probe/fallback, "
-          "flowchart backend, engine fallback and AI-disclosure whitelist verified.")
+          "log-axis formatter, heading/caption style, continued-table footer, generic-citation gate, "
+          "handwritten-number filter, heading parity, lualatex probe/fallback, flowchart backend, "
+          "engine fallback and AI-disclosure whitelist verified.")
 
 
 if __name__ == "__main__":

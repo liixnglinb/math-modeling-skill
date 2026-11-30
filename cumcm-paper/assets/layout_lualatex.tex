@@ -88,6 +88,7 @@
 % 没有 ctex 就没有 \heiti / \ccwd，补同名命令，保证与 layout.tex 的写法一致。
 \providecommand{\heiti}{\sffamily}
 \providecommand{\zihao}[1]{}
+\providecommand{\ccwd}{1em}
 
 % --- 版面参数（与 layout.tex 对齐）------------------------------------------
 \linespread{1.25}
@@ -100,6 +101,9 @@
 \AtBeginEnvironment{table}{\small\renewcommand{\arraystretch}{1.22}}
 \captionsetup{font={small,bf},labelsep=quad,singlelinecheck=true,skip=6pt}
 \captionsetup[table]{position=above}
+% 有序列表（假设条目 1. 2. 3.）：编号首行缩进 2 字符；缺 enumitem 退回默认。
+\IfFileExists{enumitem.sty}{\usepackage{enumitem}%
+  \setlist[enumerate,1]{labelindent=2\ccwd,leftmargin=*,labelsep=0.5em,topsep=0pt,itemsep=0pt,parsep=0pt}}{}
 \floatplacement{figure}{H}
 \floatplacement{table}{H}
 \IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{}
@@ -131,7 +135,7 @@
 \IfFileExists{titlesec.sty}{\cumcmTitlesectrue}{\cumcmTitlesecfalse}
 \ifcumcmTitlesec
 \usepackage{titlesec}
-\titleformat{\section}{\centering\heiti\fontsize{15}{18}\selectfont\bfseries}{\thesection、}{0.2em}{}
+\titleformat{\section}{\centering\heiti\fontsize{15}{18}\selectfont\bfseries}{\thesection、}{1em}{}
 \titleformat{\subsection}{\heiti\fontsize{12}{14.4}\selectfont\bfseries}{\thesubsection}{0.6em}{}
 \titleformat{\subsubsection}{\heiti\fontsize{12}{14.4}\selectfont\bfseries}{\thesubsubsection}{0.6em}{}
 \titleformat{\paragraph}[runin]{\heiti\fontsize{12}{14.4}\selectfont\bfseries}{\theparagraph}{0.5em}{}
@@ -141,12 +145,12 @@
 \titlespacing{\paragraph}{\parindent}{3pt}{0.5em}
 \else
 \makeatletter
-% 编号后缀：一级“一、”，二三级编号后留 0.6em，与 titlesec 分支一致。
+% 编号后缀：一级“一、”再空 1em，二三级编号后留 0.6em，与 titlesec 分支一致。
 % 必须 \protected：\@sect 会在 \protected@edef 里展开 \@seccntformat，
 % 普通 \def + \ifx 的写法会在 edef 中崩溃。
 \protected\def\@seccntformat#1{\csname the#1\endcsname
   \csname cumcm@sep@#1\endcsname}
-\newcommand\cumcm@sep@section{、}
+\newcommand\cumcm@sep@section{、\hspace{1em}}
 \newcommand\cumcm@sep@subsection{\hspace{0.6em}}
 \newcommand\cumcm@sep@subsubsection{\hspace{0.6em}}
 \newcommand\cumcm@sep@paragraph{\hspace{0.5em}}

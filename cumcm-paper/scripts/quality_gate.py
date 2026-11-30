@@ -1,6 +1,6 @@
 """正文内容质量门禁：把"分析要深、图表要讲"从形容词变成可拦截的检查。
 
-六条检查（全部只报警、不判失败，由人工决定是否回修）：
+七条检查（全部只报警、不判失败，由人工决定是否回修）：
 
 1. ``empty_claim_words``：出现"显著提升 / 大幅改善 / 极具鲁棒性 / 完美解决 /
    不言而喻 / 显而易见 / 综上所述"却同一段没有任何 ``{{claim:`` 绑定时报警——
@@ -15,6 +15,8 @@
    （README 式开头），摘要只写问题、模型、方法与绑定结果。
 6. ``bib_inline_comment``：参考文献条目末尾挂括号自述（"（本文借鉴……）"），
    文献对话必须写在正文引用处，文末只留标准著录信息。
+7. ``analysis_generic_citation``：问题分析/总体思路里"沿用文献 [1][2] 的
+   '假设—建模—检验'思路"这类引通识教材凑数的套话。
 
 命令行：
 
@@ -38,7 +40,8 @@ CJK = re.compile(r"[\u4e00-\u9fff]")
 
 # 检查的 type 名；paper.py 用它在 --check 时替换旧结果而不是重复追加。
 GATE_TYPES = ("empty_claim_words", "formula_wall", "figure_no_discussion",
-              "analysis_has_formula", "abstract_contamination", "bib_inline_comment")
+              "analysis_has_formula", "abstract_contamination", "bib_inline_comment",
+              "analysis_generic_citation")
 
 BODY_MARK = "<!-- cumcm:body -->"
 # 摘要纯净度：赛事名/赛题年份/源码文件名都不该出现在摘要里。
@@ -49,6 +52,11 @@ SOURCE_FILE = re.compile(r"[\w./\\-]+\.(?:py|ipynb|json|csv|tex|md)\b")
 BIB_ENTRY = re.compile(r"^\s*(?:\[\d+\]|\d+\s*[.、)])\s*\S")
 BIB_COMMENT = re.compile(r"[（(](?:本文|参考|自助法|用于|借鉴)[^（）()]*[）)]\s*$")
 REF_HEADING = re.compile(r"^#{1,6}\s*参\s*考\s*文\s*献[^\n]*$", re.M)
+# 问题分析/总体思路里引通识教材凑数的套话（“沿用文献 [1][2] 的……思路”）。
+GENERIC_CITE_TEXTBOOK = re.compile(
+    r"(?:沿用|借鉴|参考|遵循|采用|依照)[^。\n]{0,24}(?:文献|教材|资料)\s*(?:\[\d+\][\s,，]*)+"
+    r"[^。\n]{0,30}(?:思路|框架|范式|流程|模式|套路)")
+GENERIC_CITE_PIPELINE = re.compile(r"假设[—\-－]建模[—\-－]检验")
 
 # tex 里的独立公式环境（行间公式）。
 DISPLAY_MATH = re.compile(
@@ -200,6 +208,27 @@ def check_bib_comments(markdown):
                      "正文引用处，文末列表只保留标准著录信息。"}]
 
 
+def check_analysis_generic_citation(markdown):
+    """问题分析/总体思路禁止靠引通识教材凑数：引用只落在具体事实/算法/方法处。"""
+    headings = list(re.finditer(r"^(#{1,6})[ \t]+(.+?)[ \t]*$", markdown, re.M))
+    hits = []
+    for index, match in enumerate(headings):
+        if not re.search(r"问题分析|总体思路", match.group(2)):
+            continue
+        level = len(match.group(1))
+        end = next((item.start() for item in headings[index + 1:]
+                    if len(item.group(1)) <= level), len(markdown))
+        section = markdown[match.end():end]
+        for pattern in (GENERIC_CITE_TEXTBOOK, GENERIC_CITE_PIPELINE):
+            hits.extend(hit.group(0)[:50] for hit in pattern.finditer(section))
+    if not hits:
+        return []
+    return [{"type": "analysis_generic_citation", "examples": hits[:5],
+             "note": "问题分析/总体思路里引通识教材凑数：删掉“沿用文献 [1][2] 的"
+                     "‘假设—建模—检验’思路”这类套话；文献引用只落在具体领域事实、"
+                     "算法原型或统计方法首次出现处。"}]
+
+
 def check(markdown=None, tex=None, min_discussion=100, min_gap_cjk=15):
     """跑全部检查，返回 paper.py 风格的 warning 列表。"""
     findings = []
@@ -209,6 +238,7 @@ def check(markdown=None, tex=None, min_discussion=100, min_gap_cjk=15):
         findings += check_figure_discussion(markdown, min_chars=min_discussion)
         findings += check_abstract_purity(markdown)
         findings += check_bib_comments(markdown)
+        findings += check_analysis_generic_citation(markdown)
     if tex:
         findings += check_formula_wall(tex, min_cjk=min_gap_cjk)
     elif markdown:

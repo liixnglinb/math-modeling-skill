@@ -29,6 +29,11 @@
 \captionsetup{font={small,bf},labelsep=quad,singlelinecheck=true,skip=6pt}
 \captionsetup[table]{position=above}
 
+% 2.5) 有序列表（假设条目 1. 2. 3.）：编号首行缩进 2 字符，与正文缩进对齐；
+%      精简镜像缺 enumitem 时退回默认列表，不硬依赖。
+\IfFileExists{enumitem.sty}{\usepackage{enumitem}%
+  \setlist[enumerate,1]{labelindent=2\ccwd,leftmargin=*,labelsep=0.5em,topsep=0pt,itemsep=0pt,parsep=0pt}}{}
+
 % 3) 三线表：表内五号字、行高 1.22、列间距 5pt，左右顶满版心。
 \AtBeginEnvironment{longtable}{\small\renewcommand{\arraystretch}{1.22}}
 \AtBeginEnvironment{table}{\small\renewcommand{\arraystretch}{1.22}}
@@ -37,13 +42,13 @@
 \setlength{\LTright}{0pt}
 
 % 4) 标题层级：严格三级，全黑。
-%    一级：中文大写数字加顿号（一、问题重述），居中、黑体 15pt、段前 14pt 段后 8pt；
-%    二级 5.1 / 三级 5.2.1：左对齐、黑体 12pt（与正文同号）、段前 8/6pt 段后 4/3pt。
+%    一级：中文大写数字加顿号再空 1em（一、␣问题重述），居中、黑体加粗 15pt、段前 14pt 段后 8pt；
+%    二级 5.1 / 三级 5.2.1：左对齐、黑体加粗 12pt（与正文同号）、段前 8/6pt 段后 4/3pt。
 \ctexset{
   section={
     name={,、},
     number={\chinese{section}},
-    aftername={},
+    aftername={\hspace{1em}},
     format={\heiti\fontsize{15}{18}\selectfont\bfseries\centering},
     beforeskip=14pt,
     afterskip=8pt
