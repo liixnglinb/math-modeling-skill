@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- 画布尺寸：渲染脚本按这个值设置无头浏览器窗口，改这里也要同步改 CSS 的 width/height -->
+<meta name="cumcm-canvas" content="1200x1320">
+<title>算法求解流程图（标准工程双分支）</title>
+<!--
+  标准 C：标准工程双分支算法求解流程图（对标国奖样张“问题一求解流程”）。
+  图元严格区分：椭圆＝输入数据 / 汇总输出；平行四边形＝模型条件 / 边界设定；
+  矩形＝核心计算步骤（主标题加粗 + 小号说明）；菱形＝收敛 / 条件判断（是 / 否 闭环回跳）。
+  双分支低饱和浅色填充：淡粉红 vs 淡冰蓝；细黑实线边框，白底居中。
+  只替换中文文字（每格 ≤ 14 字），几何坐标固定，箭头由 SVG 统一绘制。
+-->
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1200px; height: 1320px; background: #ffffff;
+    font-family: "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", sans-serif;
+    color: #2b2b2b;
+  }
+  #canvas { position: relative; width: 1200px; height: 1320px; }
+  .arrows { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .node {
+    position: absolute; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    border: 1.4px solid #2b2b2b; background: #fff;
+    padding: 8px 18px; word-break: break-word; z-index: 1;
+  }
+  .node b { font-size: 17px; line-height: 1.4; }
+  .node small { font-size: 13px; color: #5C6B73; margin-top: 3px; line-height: 1.45; }
+  .ellipse { border-radius: 50%; }
+  .para { transform: skewX(-14deg); }
+  .para > .inner { transform: skewX(14deg); }
+  .rect { border-radius: 6px; }
+  .branch-a { background: #FBE9E7; }   /* 淡粉红 */
+  .branch-b { background: #E8F1F8; }   /* 淡冰蓝 */
+  .node .tag { font-size: 12px; font-weight: 700; letter-spacing: 1px; margin-bottom: 2px; }
+  .branch-a .tag { color: #C0705F; }
+  .branch-b .tag { color: #5B87A6; }
+  /* 菱形：外层黑底 clip-path 当边框，内层浅色填充 */
+  .diamond {
+    position: absolute; z-index: 1;
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    background: #2b2b2b;
+  }
+  .diamond .fill {
+    position: absolute; inset: 1.6px;
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    background: #F4F1EA;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 0 34px;
+  }
+  .diamond b { font-size: 16px; }
+  .diamond small { font-size: 13px; color: #5C6B73; margin-top: 2px; }
+  .yn { position: absolute; z-index: 2; font-size: 14px; font-weight: 700; color: #2b2b2b; }
+  .legend {
+    position: absolute; left: 0; right: 0; top: 1252px; text-align: center;
+    font-size: 12px; color: #8a8f94; letter-spacing: .5px;
+  }
+</style>
+</head>
+<body>
+<div id="canvas">
+
+  <!-- ============ 箭头层（细黑实线，圆角转折） ============ -->
+  <svg class="arrows" viewBox="0 0 1200 1320" aria-hidden="true">
+    <defs>
+      <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0,0 L8,4 L0,8 Z" fill="#2b2b2b"/>
+      </marker>
+    </defs>
+    <g fill="none" stroke="#2b2b2b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+      <!-- 输入 → 条件设定 -->
+      <path d="M 600 134 V 188" marker-end="url(#ah)"/>
+      <!-- 条件设定 → 双分支 -->
+      <path d="M 600 274 V 330"/>
+      <path d="M 300 330 H 900"/>
+      <path d="M 300 330 V 398" marker-end="url(#ah)"/>
+      <path d="M 900 330 V 398" marker-end="url(#ah)"/>
+      <!-- 双分支 → 耦合迭代 -->
+      <path d="M 300 530 V 600"/>
+      <path d="M 900 530 V 600"/>
+      <path d="M 300 600 H 900"/>
+      <path d="M 600 600 V 658" marker-end="url(#ah)"/>
+      <!-- 耦合迭代 → 收敛判断 -->
+      <path d="M 600 780 V 878" marker-end="url(#ah)"/>
+      <!-- 是 → 汇总输出 -->
+      <path d="M 600 1040 V 1128" marker-end="url(#ah)"/>
+      <!-- 否 → 回跳耦合迭代（闭环） -->
+      <path d="M 720 960 H 1066 Q 1080 960 1080 946 V 734 Q 1080 720 1066 720 H 832" marker-end="url(#ah)"/>
+    </g>
+  </svg>
+
+  <!-- ============ 椭圆：输入数据 ============ -->
+  <div class="node ellipse" style="left:420px; top:50px; width:360px; height:84px;">
+    <b>输入数据</b><small>题给参数 · 清洗后数据（results.json）</small>
+  </div>
+
+  <!-- ============ 平行四边形：模型条件 / 边界设定 ============ -->
+  <div class="node para" style="left:380px; top:190px; width:440px; height:84px;">
+    <div class="inner"><b>模型条件与边界设定</b><br><small>约束口径 · 初值 · 收敛阈值 ε</small></div>
+  </div>
+
+  <!-- ============ 双分支：核心计算步骤 ============ -->
+  <div class="node rect branch-a" style="left:110px; top:400px; width:380px; height:130px;">
+    <span class="tag">分支 A</span><b>核心计算步骤 A</b><small>如：线性规划松弛求解（主标题加粗 + 小号说明）</small>
+  </div>
+  <div class="node rect branch-b" style="left:710px; top:400px; width:380px; height:130px;">
+    <span class="tag">分支 B</span><b>核心计算步骤 B</b><small>如：启发式修正 / 对偶阈值剪枝</small>
+  </div>
+
+  <!-- ============ 矩形：耦合迭代 / 汇总计算 ============ -->
+  <div class="node rect" style="left:370px; top:660px; width:460px; height:120px;">
+    <b>耦合迭代计算</b><small>合并双分支结果，更新状态量；每轮记录残差 ‖Δ‖</small>
+  </div>
+
+  <!-- ============ 菱形：收敛 / 条件判断 ============ -->
+  <div class="diamond" style="left:480px; top:880px; width:240px; height:160px;">
+    <div class="fill"><b>收敛？</b><small>‖Δ‖ &lt; ε 且约束可行</small></div>
+  </div>
+  <span class="yn" style="left:615px; top:1066px;">是</span>
+  <span class="yn" style="left:745px; top:938px;">否</span>
+
+  <!-- ============ 椭圆：汇总输出 ============ -->
+  <div class="node ellipse" style="left:410px; top:1130px; width:380px; height:84px;">
+    <b>汇总输出</b><small>最优策略 · 关键指标（数字绑定 claim）</small>
+  </div>
+
+  <div class="legend">椭圆＝输入 / 输出　　平行四边形＝条件设定　　矩形＝计算步骤　　菱形＝判断（是 / 否 闭环）</div>
+</div>
+</body>
+</html>

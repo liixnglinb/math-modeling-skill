@@ -4,99 +4,135 @@
 <meta charset="utf-8">
 <!-- 画布尺寸：渲染脚本按这个值设置无头浏览器窗口，改这里也要同步改 CSS 的 width/height -->
 <meta name="cumcm-canvas" content="1400x1000">
-<title>总技术路线图</title>
+<title>总技术路线图（莫兰迪三栏）</title>
+<!--
+  标准 B：莫兰迪三栏总技术路线图（对标国奖样张“图 2  总技术路线图”）。
+  左栏青绿“总科学假设 / 实验和敏感度分析验证假设”（虚线连核心命题）；
+  中栏竖向主轴串联 3–4 张莫兰迪低饱和圆角横卡（珊瑚橙 / 暖棕褐 / 薄荷青 / 淡雾紫，
+  白底编号圆圈 + 加粗标题 + 一句核心猜想）；右栏浅底虚线框 + 底部彩色细线的方法与结果卡，
+  圆润曲线分支连回对应问题。只替换中文文字（每条 ≤ 14 字），卡片保持 4 张、行高自适应，
+  分支曲线按 12.5/37.5/62.5/87.5% 行位自动对齐；改成 3 张时同步删一条 SVG 路径。
+-->
 <style>
   :root {
-    --navy: #1B365D;      /* 深海蓝：主标题、主轴卡片 */
-    --teal: #008080;      /* 青蓝：验证/方法 */
-    --brick: #C84B31;     /* 砖红：风险与边界 */
-    --amber: #D9822B;     /* 暖琥珀：结果与产出 */
-    --slate: #5C6B73;     /* 石板灰：辅助文字 */
-    --cream: #FBF6EC;     /* 暖底框 */
-    --line: #E3D7C3;
+    --paper: #F8F2E7;     /* 柔和浅暖米黄外底框 */
+    --frame: #E6DAC6;
+    --ink: #3A3F44;
+    --muted: #6B7278;
+    --axis: #C7B9A2;
+    --teal: #6FA29B;      /* 左栏青绿 */
+    --teal-bg: #E3EFEC;
+    --c1: #D08A66; --c1-bg: #F7E4D8; --c1-bd: #EAC9B4;  /* 珊瑚橙 */
+    --c2: #A98467; --c2-bg: #EFE0D1; --c2-bd: #DEC8B2;  /* 暖棕褐 */
+    --c3: #7FA8A1; --c3-bg: #E1EDEA; --c3-bd: #C4DAD5;  /* 薄荷青 */
+    --c4: #9C8FAD; --c4-bg: #E9E4F0; --c4-bd: #D5CCE2;  /* 淡雾紫 */
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; }
   body {
     width: 1400px; height: 1000px;
-    background: var(--cream);
+    background: var(--paper);
     font-family: "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", sans-serif;
-    color: #22282c;
+    color: var(--ink);
   }
   #canvas {
     width: 1400px; height: 1000px;
     padding: 26px 30px 22px;
-    border: 2px solid var(--line);
+    border: 2px solid var(--frame);
     display: flex; flex-direction: column;
   }
   /* ---------- 顶部标题 ---------- */
-  .head { text-align: center; margin-bottom: 14px; }
-  .head h1 {
-    margin: 0; font-size: 30px; letter-spacing: 2px; color: var(--navy);
-  }
-  .head .sub {
-    margin-top: 6px; font-size: 15px; color: var(--slate); letter-spacing: 1px;
-  }
+  .head { height: 132px; text-align: center; }
+  .head h1 { margin: 0; font-size: 30px; letter-spacing: 2px; color: #4A5568; }
+  .head .sub { margin-top: 6px; font-size: 15px; color: #8A8F94; letter-spacing: 1px; }
   .head .goal {
     margin: 12px auto 0; max-width: 1080px;
-    background: #fff; border: 1px solid var(--line); border-left: 5px solid var(--amber);
+    background: #fff; border: 1px solid var(--frame); border-left: 5px solid var(--c1);
     border-radius: 8px; padding: 10px 18px; font-size: 16px; line-height: 1.6;
   }
   /* ---------- 三栏 ---------- */
   .cols {
-    flex: 1; display: grid; grid-template-columns: 1.02fr 1.46fr 1.02fr; gap: 22px;
+    flex: 1; position: relative;
+    display: grid; grid-template-columns: 320px 1fr 320px; gap: 60px;
     margin-top: 16px;
   }
-  .col { display: flex; flex-direction: column; gap: 10px; justify-content: space-between; }
+  .col { display: flex; flex-direction: column; }
   .col-title {
-    font-size: 15px; font-weight: 700; color: var(--slate); letter-spacing: 1px;
+    height: 26px; margin-bottom: 8px;
+    font-size: 15px; font-weight: 700; color: #8A8F94; letter-spacing: 1px;
     padding-left: 4px;
   }
-  /* 卡片：Flexbox 撑开，文字永不溢出 */
-  .card {
-    background: #fff; border-radius: 10px; padding: 10px 14px;
-    border: 1px solid #dfe6ec; box-shadow: 0 1px 2px rgba(27, 54, 93, .06);
-    font-size: 15px; line-height: 1.55; word-break: break-word;
-  }
-  .card .tag { font-weight: 700; margin-right: 6px; }
-  .card small { display: block; color: var(--slate); font-size: 13px; margin-top: 2px; }
+  .rows { flex: 1; display: grid; grid-template-rows: repeat(4, 1fr); gap: 14px; }
 
-  .assume .tag { color: var(--teal); }
-  .assume { border-left: 4px solid var(--teal); background: #f2f8f8; }
+  /* 左栏：青绿假设卡 + 虚线连接核心命题 */
+  .col.left .rows { display: flex; flex-direction: column; justify-content: center; gap: 0; }
+  .assume {
+    background: var(--teal-bg); border: 1px solid #C9DED9; border-left: 4px solid var(--teal);
+    border-radius: 12px; padding: 14px 16px; font-size: 15px; line-height: 1.6;
+  }
+  .assume .tag { display: block; font-weight: 700; color: #5E948D; margin-bottom: 4px; }
+  .assume small { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .dashed-link {
+    width: 0; height: 52px; margin: 0 auto;
+    border-left: 2px dashed var(--teal); position: relative;
+  }
+  .dashed-link span {
+    position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+    font-size: 12px; color: #5E948D; white-space: nowrap; letter-spacing: 1px;
+  }
 
-  .risk .tag { color: var(--brick); }
-  .risk { border-left: 4px solid var(--brick); background: #fdf3f1; }
+  /* 中栏：竖向主轴 + 莫兰迪圆角横卡 */
+  .col.mid .rows { position: relative; }
+  .col.mid .rows::before {
+    content: ""; position: absolute; left: 36px; top: 80px; bottom: 80px;
+    border-left: 2px solid var(--axis);
+  }
+  .mcard {
+    position: relative; z-index: 1;
+    display: flex; align-items: center; gap: 14px;
+    border-radius: 14px; padding: 12px 16px;
+    border: 1px solid var(--c1-bd); background: var(--c1-bg);
+  }
+  .mcard .num {
+    flex: 0 0 44px; width: 44px; height: 44px; border-radius: 50%;
+    background: #fff; border: 2px solid var(--c1); color: var(--c1);
+    display: grid; place-items: center; font-size: 20px; font-weight: 700;
+  }
+  .mcard .txt b { display: block; font-size: 17px; color: var(--ink); }
+  .mcard .txt small { display: block; font-size: 14px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+  .mcard.k2 { background: var(--c2-bg); border-color: var(--c2-bd); }
+  .mcard.k2 .num { border-color: var(--c2); color: var(--c2); }
+  .mcard.k3 { background: var(--c3-bg); border-color: var(--c3-bd); }
+  .mcard.k3 .num { border-color: var(--c3); color: var(--c3); }
+  .mcard.k4 { background: var(--c4-bg); border-color: var(--c4-bd); }
+  .mcard.k4 .num { border-color: var(--c4); color: var(--c4); }
 
-  /* 中间主轴：四个问题卡片，深色标题条 + 白色正文 */
-  .axis { gap: 6px; }
-  .main-card {
-    background: #fff; border: 1px solid #cfd9e2; border-radius: 12px; overflow: hidden;
-    box-shadow: 0 2px 4px rgba(27, 54, 93, .08);
+  /* 右栏：浅底虚线框 + 底部彩色细线 */
+  .rcard {
+    background: #FDFAF3; border: 1.5px dashed #D8CBB4; border-radius: 10px;
+    border-bottom: 3px solid var(--c1);
+    padding: 10px 14px; font-size: 14px; line-height: 1.55;
+    display: flex; flex-direction: column; justify-content: center;
   }
-  .main-card .bar {
-    background: var(--navy); color: #fff; font-size: 15px; font-weight: 700;
-    padding: 7px 14px; letter-spacing: .5px;
+  .rcard .tag { font-weight: 700; color: var(--c1); margin-right: 6px; }
+  .rcard small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .rcard.k2 { border-bottom-color: var(--c2); } .rcard.k2 .tag { color: var(--c2); }
+  .rcard.k3 { border-bottom-color: var(--c3); } .rcard.k3 .tag { color: var(--c3); }
+  .rcard.k4 { border-bottom-color: var(--c4); } .rcard.k4 .tag { color: var(--c4); }
+
+  /* 圆润曲线分支：中栏右缘 → 右栏左缘，按行位对齐 */
+  .branches {
+    position: absolute; left: 0; right: 0; top: 34px; bottom: 0;
+    width: 100%; height: calc(100% - 34px); pointer-events: none;
   }
-  .main-card .body { padding: 9px 14px 10px; font-size: 15px; line-height: 1.6; }
-  .main-card .body b { color: var(--navy); }
-  .arrow {
-    text-align: center; color: var(--slate); font-size: 18px; line-height: 1;
-    margin: -2px 0;
-  }
-  /* 右侧结果卡片 */
-  .result { border-left: 4px solid var(--amber); background: #fdf6ee; }
-  .result .tag { color: var(--amber); }
-  .method { border-left: 4px solid var(--navy); background: #f1f5fa; }
-  .method .tag { color: var(--navy); }
+
   /* 底部收束条 */
-  .foot {
-    margin-top: 14px; display: flex; gap: 14px; align-items: stretch;
-  }
+  .foot { height: 74px; margin-top: 14px; display: flex; gap: 14px; align-items: stretch; }
   .foot .item {
-    flex: 1; background: #fff; border: 1px dashed var(--line); border-radius: 10px;
-    padding: 9px 14px; font-size: 14px; line-height: 1.55; color: #2c3438;
+    flex: 1; background: #FFFDF8; border: 1px dashed var(--frame); border-radius: 10px;
+    padding: 9px 14px; font-size: 14px; line-height: 1.55; color: #4c5257;
   }
-  .foot .item b { color: var(--navy); }
+  .foot .item b { color: #4A5568; }
 </style>
 </head>
 <body>
@@ -112,47 +148,51 @@
   </div>
 
   <div class="cols">
-    <!-- ============ 左栏：假设与验证支撑 ============ -->
-    <div class="col">
+    <!-- 圆润曲线分支（中栏 → 右栏，行位 12.5/37.5/62.5/87.5%） -->
+    <svg class="branches" viewBox="0 0 1340 682" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <marker id="dot" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="5" markerHeight="5">
+          <circle cx="4" cy="4" r="3" fill="#C7B9A2"/>
+        </marker>
+      </defs>
+      <g fill="none" stroke="#C7B9A2" stroke-width="2" stroke-linecap="round">
+        <path d="M 960 80  C 984 66,  996 94,  1020 80"  marker-end="url(#dot)"/>
+        <path d="M 960 254 C 984 240, 996 268, 1020 254" marker-end="url(#dot)"/>
+        <path d="M 960 428 C 984 414, 996 442, 1020 428" marker-end="url(#dot)"/>
+        <path d="M 960 602 C 984 588, 996 616, 1020 602" marker-end="url(#dot)"/>
+      </g>
+    </svg>
+
+    <!-- ============ 左栏：总科学假设与验证 ============ -->
+    <div class="col left">
       <div class="col-title">假设与验证支撑</div>
-      <div class="card assume"><span class="tag">假设 A1</span>每条假设一句话，点明依据<small>它影响哪一问，删掉会怎样</small></div>
-      <div class="card assume"><span class="tag">假设 A2</span>只在题面未明确处作约定<small>如日末电量、预报阶梯化</small></div>
-      <div class="card risk"><span class="tag">风险 R1</span>最可能被评委追问的点<small>用哪个实验/对偶量回住</small></div>
-      <div class="card risk"><span class="tag">边界 R2</span>结论的适用区间<small>参数越界时如何退化</small></div>
-    </div>
-
-    <!-- ============ 中栏：四个问题纵向主轴 ============ -->
-    <div class="col axis">
-      <div class="col-title">问题主线（自上而下逐层加约束）</div>
-      <div class="main-card">
-        <div class="bar">问题一　确定性基准</div>
-        <div class="body"><b>输入：</b>给定电价、负载、光伏　<b>模型：</b>单日线性规划<br><b>输出：</b>最优购电与充放电计划　<b>验证：</b>对偶阈值 + 唯一性诊断</div>
-      </div>
-      <div class="arrow">▼</div>
-      <div class="main-card">
-        <div class="bar">问题二　全年连续性</div>
-        <div class="body"><b>新增：</b>跨日储能衔接与年末回归　<b>模型：</b>全年稀疏 LP<br><b>输出：</b>逐日费用与季节分布　<b>验证：</b>与逐日独立求解对照</div>
-      </div>
-      <div class="arrow">▼</div>
-      <div class="main-card">
-        <div class="bar">问题三　滚动与预报</div>
-        <div class="body"><b>新增：</b>多时刻预报与违约罚则　<b>模型：</b>滚动时域优化<br><b>输出：</b>调整策略与信息价值　<b>验证：</b>受控对照 + EVSI 阶梯</div>
-      </div>
-      <div class="arrow">▼</div>
-      <div class="main-card">
-        <div class="bar">问题四　参数不确定</div>
-        <div class="body"><b>新增：</b>波动电价与情景扰动　<b>模型：</b>情景集上的稳健重算<br><b>输出：</b>策略稳健性与失效边界　<b>验证：</b>口径变体 + 灵敏度扫描</div>
+      <div class="rows">
+        <div class="assume"><span class="tag">总科学假设</span>一句话点明本题的核心命题<small>它统领哪几问，依据是什么</small></div>
+        <div class="dashed-link"><span>核心命题</span></div>
+        <div class="assume"><span class="tag">实验和敏感度分析验证假设</span>用哪些实验 / 对偶量 / 灵敏度扫描回住命题<small>唯一性诊断 · 口径变体 · 参数扰动</small></div>
       </div>
     </div>
 
-    <!-- ============ 右栏：方法与结果 ============ -->
-    <div class="col">
+    <!-- ============ 中栏：问题主轴（莫兰迪横卡） ============ -->
+    <div class="col mid">
+      <div class="col-title">问题主轴（自上而下逐层加约束）</div>
+      <div class="rows">
+        <div class="mcard k1"><div class="num">1</div><div class="txt"><b>问题一　确定性基准</b><small>核心猜想：单日 LP 即可逼近费用下界</small></div></div>
+        <div class="mcard k2"><div class="num">2</div><div class="txt"><b>问题二　全年连续性</b><small>核心猜想：跨日储能衔接决定季节分布</small></div></div>
+        <div class="mcard k3"><div class="num">3</div><div class="txt"><b>问题三　滚动与预报</b><small>核心猜想：滚动时域优化释放信息价值</small></div></div>
+        <div class="mcard k4"><div class="num">4</div><div class="txt"><b>问题四　参数不确定</b><small>核心猜想：情景稳健重算守住失效边界</small></div></div>
+      </div>
+    </div>
+
+    <!-- ============ 右栏：方法与结果（曲线连回对应问题） ============ -->
+    <div class="col right">
       <div class="col-title">方法与结果</div>
-      <div class="card method"><span class="tag">方法 M1</span>主求解器与规模<small>如 HiGHS，约 21 万变量、数秒</small></div>
-      <div class="card method"><span class="tag">方法 M2</span>关键算法机制<small>剪枝 / 回退 / 阈值规则</small></div>
-      <div class="card result"><span class="tag">结果 1</span>核心数字（绑定 claim）<small>降本 xx%、耗时 xx s</small></div>
-      <div class="card result"><span class="tag">结果 2</span>策略形态与机理解释<small>两充两放 / 阈值区间</small></div>
-      <div class="card result"><span class="tag">结果 3</span>结论边界<small>哪类场景可直接复用</small></div>
+      <div class="rows">
+        <div class="rcard k1"><span class="tag">方法 M1</span>主求解器与规模<small>如 HiGHS，约 21 万变量、数秒</small></div>
+        <div class="rcard k2"><span class="tag">方法 M2</span>关键算法机制<small>剪枝 / 回退 / 阈值规则</small></div>
+        <div class="rcard k3"><span class="tag">结果 1</span>核心数字（绑定 claim）<small>降本 xx%、耗时 xx s</small></div>
+        <div class="rcard k4"><span class="tag">结果 2</span>策略形态与结论边界<small>两充两放 / 适用场景</small></div>
+      </div>
     </div>
   </div>
 

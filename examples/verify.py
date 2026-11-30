@@ -367,6 +367,38 @@ def test_log_axis():
     plt.close(fig)
 
 
+def test_figure_routing_assets():
+    """亮点图分级路由文档 + 两套 HTML 模板 + annotation_headroom 留白兜底。"""
+    import importlib.util
+    assets = SCRIPTS.parent / "assets"
+    tpl = assets / "flowchart_templates"
+    algo = (tpl / "algo_flowchart_template.html").read_text(encoding="utf-8")
+    assert 'name="cumcm-canvas"' in algo
+    for marker in ("ellipse", "para", "diamond", "branch-a", "branch-b", ">是<", ">否<"):
+        assert marker in algo, marker
+    roadmap = (tpl / "tech_roadmap_template.html").read_text(encoding="utf-8")
+    for marker in ("mcard", "dashed-link", "branches", "总科学假设", "实验和敏感度分析验证假设"):
+        assert marker in roadmap, marker
+    doc = (SCRIPTS.parent / "references" / "figures.md").read_text(encoding="utf-8")
+    for marker in ("第一优先级", "第二优先级", "标准 A", "标准 B", "标准 C",
+                   "强制视觉目检", "绝不用生图模型伪造数据曲线"):
+        assert marker in doc, marker
+    spec = importlib.util.spec_from_file_location("plot_style_headroom", assets / "plot_style.py")
+    style = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(style)
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots()
+    ax.set_ylim(0, 10)
+    style.annotation_headroom(ax, fraction=0.05)   # 小于 0.15 也按 0.15 兜底
+    assert abs(ax.get_ylim()[1] - 11.5) < 1e-9
+    style.annotation_headroom(ax, fraction=0.3)
+    assert abs(ax.get_ylim()[1] - 14.95) < 1e-9
+    plt.close(fig)
+    print("figure routing assets + annotation headroom: ok")
+
+
 def test_heading_and_caption_style():
     """一级标题去冒号+1em 空格；图表题五号加粗居中；摘要逗号引导；假设 1. 2. 3. 编号。"""
     import importlib.util
@@ -737,6 +769,7 @@ def main():
         test_appendix_numbering(isolated)
         test_ai_and_references(isolated)
         test_log_axis()
+        test_figure_routing_assets()
         test_heading_and_caption_style()
         test_continued_footer()
         test_generic_citation_gate()
@@ -753,7 +786,7 @@ def main():
     print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
           "quote pairing, caption syntax, figure/table range, bib/abstract purity, appendix numbering, "
           "AI statement/reference typography, "
-          "log-axis formatter, heading/caption style, continued-table footer, generic-citation gate, "
+          "log-axis formatter, figure routing assets, heading/caption style, continued-table footer, generic-citation gate, "
           "handwritten-number filter, heading parity, lualatex probe/fallback, flowchart backend, "
           "engine fallback, package whitelist/minimal-zip and AI-disclosure whitelist verified.")
 

@@ -26,13 +26,13 @@ description: 专用于全国大学生数学建模竞赛（CUMCM、数模国赛�
 | **阶段 6→7 论证蓝图** | `references/workflow.md` + `assets/claim-evidence.example.md` | 正文前锁死 3–4 条核心主张，逐条填证据、基线、潜在质疑与回应边界 |
 | **阶段 7 写作** | `references/writing.md` | **以 claim-evidence 为叙事脊柱**、摘要、**问题分析硬性契约**、**小问六节骨架（唯一口径）**、三维验证写作、文献真实检索与实质对话、版式、**句式结构反 AI 化**、三组正反例锚点 |
 | **阶段 7 对标**（可选，想冲高分时） | `references/benchmark.md` | 逐节拆解公开优秀论文、章内六节骨架（与 writing.md 同口径）、八个深度动作、差异清单模板、对标红线 |
-| **阶段 7 图表** | `references/figures.md` | **任务→组合图型映射表**、**三层信息密度**、数据图（plot_style 新 API）、**流程图 HTML/CSS 模板（禁 matplotlib 手绘）**、图 1/图 2 必备图、图例防压线与表格防挤压、自查清单 |
+| **阶段 7 图表** | `references/figures.md` | **非数据亮点图能力分级路由（生图优先→搜图/HTML 模板/TikZ 兜底，强制目检）**、三类视觉标准 A/B/C（背景双子图、莫兰迪三栏路线图、工程双分支流程图）、**任务→组合图型映射表**、**三层信息密度**、数据图零重叠五底线（plot_style）、图 1/图 2 必备图、图例防压线与表格防挤压、自查清单 |
 | **阶段 8 审稿** | `references/review.md` + `assets/rebuttal.example.md` | 隔离子 Agent、CRITICAL/MAJOR/MINOR 分级、Rebuttal 逐条关闭、CRITICAL 二次复核门禁 |
 | **阶段 9 交付** | `references/delivery.md`、`references/originality.md` | 编译 PDF、数值绑定、无意重复检查 |
 | **最后 提交打包** | `references/submission.md` | 提交内容、命名规则、MD5 流程、匿名与 AI 痕迹清查、桌面两个文件夹 |
 | **按需**（特定方法/工具选型） | `references/upstream.md` | GitHub 单项模块参考 |
 
-脚本：`scripts/env_check.py`（环境自检，含工具链回退与浏览器探测）、`workflow.py`（流程状态机+审计+论证蓝图/Rebuttal 门禁）、`paper.py`（编译+数值绑定+版式校验+内容门禁+静态一致性）、`quality_gate.py`（正文内容门禁）、`consistency_check.py`（术语禁用别名、文献双向引用、符号登记、假设边界复核）、`originality.py`（本地检查）、`package.py`（桌面打包+提交自检）。绘图样式：`assets/plot_style.py`；论证与审稿模板：`assets/claim-evidence.example.md`、`assets/rebuttal.example.md`、`assets/glossary.example.json`；流程图模板：`assets/flowchart_templates/`；无 ctex 环境的兜底排版头：`assets/layout_lualatex.tex`。
+脚本：`scripts/env_check.py`（环境自检，含工具链回退与浏览器探测）、`workflow.py`（流程状态机+审计+论证蓝图/Rebuttal 门禁）、`paper.py`（编译+数值绑定+版式校验+内容门禁+静态一致性）、`quality_gate.py`（正文内容门禁）、`consistency_check.py`（术语禁用别名、文献双向引用、符号登记、假设边界复核）、`originality.py`（本地检查）、`package.py`（桌面打包+提交自检）。绘图样式：`assets/plot_style.py`；论证与审稿模板：`assets/claim-evidence.example.md`、`assets/rebuttal.example.md`、`assets/glossary.example.json`；流程图模板：`assets/flowchart_templates/`（莫兰迪三栏路线图 + 标准工程双分支算法流程图 + TikZ 兜底）；无 ctex 环境的兜底排版头：`assets/layout_lualatex.tex`。
 
 ## 适用赛题
 

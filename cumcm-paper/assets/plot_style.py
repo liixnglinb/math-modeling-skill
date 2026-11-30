@@ -15,6 +15,7 @@ Chinese labels, a consistent academic look, three layers of information
     ax.plot(weeks, predicted, "--", label="预测")
     ax.axhline(baseline, color=PALETTE[4], lw=1.0, ls=":", label="基线")
     annotate_peak(ax, x[peak], y[peak], "峰值 128 箱")   # 洞察标注层
+    annotation_headroom(ax)                 # 顶部还要写 p=... 时先上扩 ylim ≥15%
     ax.set(xlabel="周次", ylabel="需求量（箱）")          # 图内不写 title，标题交给图注
     place_clean_legend(ax)                  # 三条以上自动移到图外底部，绝不压线
     finalize_figure(fig, "figures/demand.pdf")
@@ -145,6 +146,19 @@ def place_clean_legend(target, ncol=3, outside=True, title=None):
     target.set_ylim(low, high + 0.28 * (high - low))
     return target.legend(handles, labels, loc="upper center", ncol=2,
                          frameon=False, title=title)
+
+
+def annotation_headroom(ax, fraction=0.15):
+    """子图顶部统计标注（p=... / 显著性星号）前，强制把 ylim 上扩 ≥15%。
+
+    防止标注压线、压数据；fraction 传小于 0.15 的值也按 0.15 兜底。
+    """
+    low, high = ax.get_ylim()
+    span = high - low
+    if span <= 0:
+        return ax
+    ax.set_ylim(low, high + max(fraction, 0.15) * span)
+    return ax
 
 
 def annotate_point(ax, x, y, text, offset=(8, 10), arrow=True, **kwargs):
