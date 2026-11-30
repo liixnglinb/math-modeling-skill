@@ -410,6 +410,67 @@ def test_continued_footer():
     assert "续下页" not in lastfoot, "末页底线不许带续下页"
 
 
+def test_ai_and_references(isolated):
+    """AI 声明固定模板 + 参考文献五号/1.28 行距/6pt 条距/悬挂缩进/16pt 章距。"""
+    folder = isolated / "airef"
+    shutil.copytree(EXAMPLES / "optimization", folder,
+                    ignore=shutil.ignore_patterns("build", "*.pdf"))
+    path = folder / "paper.md"
+    text = path.read_text(encoding="utf-8")
+    statement = ("本参赛队在竞赛过程中使用了 AI 工具，主要用于代码实现与实验运行、"
+                 "参考文献核查、工作台账整理和论文数值同步，详细使用情况见支撑材料。")
+    text = text.replace(
+        "# AI 工具使用说明\n\n此文为 Codex 生成并运行验证的模拟参考样稿。实际竞赛披露应根据参赛团队的真实记录和当届规定。",
+        "# AI 工具使用声明\n\n" + statement + "\n\n# 参考文献\n\n"
+        "[1] 测试作者甲, 测试作者乙. 一个足够长的测试文献标题用于验证悬挂缩进的对齐效果[J]. "
+        "测试期刊, 2024, 12(3): 100-110. 这条目特意写得很长，以便在版心宽度内折行，"
+        "从而检查续行是否与第一行内容左端齐平，编号是否左对齐于版心左侧。\n"
+        "[2] 测试作者丙. 第二条测试文献[M]. 测试出版社, 2023.")
+    path.write_text(text, encoding="utf-8")
+    cli(SCRIPTS / "paper.py", path, folder / "claims.json", "--out", folder / "build")
+    tex = (folder / "build" / "paper.tex").read_text(encoding="utf-8")
+    assert "\\section*{AI 工具使用声明}" in tex
+    assert "\\vspace{\\dimexpr 2pt-\\parskip\\relax}\\section*{参考文献}" in tex
+    assert "\\section{参考文献}" not in tex and "\\section{AI" not in tex
+    assert "\\begin{cumcmrefs}" in tex and "\\item[{[1]}]" in tex and "\\item[{[2]}]" in tex
+    assets = SCRIPTS.parent / "assets"
+    for name in ("layout.tex", "layout_lualatex.tex"):
+        layout = (assets / name).read_text(encoding="utf-8")
+        assert "\\small\\linespread{1.28}\\selectfont" in layout, name
+        assert "\\setlength{\\itemsep}{6pt}" in layout, name
+        assert "\\setlength{\\labelsep}{0.8em}" in layout, name
+    template = (assets / "paper-template.md").read_text(encoding="utf-8")
+    assert statement in template and "# AI 工具使用声明" in template
+    import pymupdf
+    with pymupdf.open(folder / "build" / "paper.pdf") as doc:
+        page = next(doc[i] for i in range(len(doc))
+                    if "参考文献" in doc[i].get_text() and "本参赛队" in doc[i].get_text())
+        words = page.get_text("words")
+        label = next(w for w in words if w[4] == "[1]")
+        assert abs(label[0] - 70.9) <= 2.0, ("编号应左对齐版心左侧", label[0])
+        lines = [ln for block in page.get_text("dict")["blocks"] if "lines" in block
+                 for ln in block["lines"]]
+        head = next(ln for ln in lines
+                    if any("参考文献" in sp["text"] and sp["size"] > 14
+                           for sp in ln["spans"]))
+        body_lines = [ln for ln in lines if ln["bbox"][1] > head["bbox"][3]]
+        # 编号标签被 pymupdf 单独成行，剔除后取条目内容行：首行与续行左端应齐平。
+        content_lines = [ln for ln in body_lines
+                         if "".join(sp["text"] for sp in ln["spans"]).strip()
+                         not in ("[1]", "[2]")]
+        first_x = content_lines[0]["bbox"][0]
+        cont_x = content_lines[1]["bbox"][0]
+        assert abs(first_x - cont_x) <= 2.0, ("悬挂缩进：续行应齐平首行内容", first_x, cont_x)
+        ai_lines = [ln for ln in lines
+                    if any("本参赛队" in sp["text"] or "支撑材料" in sp["text"]
+                           for sp in ln["spans"])]
+        gap = head["bbox"][1] - max(ln["bbox"][3] for ln in ai_lines)
+        # 净段前 16pt（14pt beforeskip + 2pt − parskip）；加上标题/正文字体行高开销，
+        # 视觉 bbox 间距实测约 24pt（无注入对照约 22pt），据此校准断言区间。
+        assert 23.0 <= gap <= 26.0, ("AI 声明末行与参考文献标题净距应约 16pt", gap)
+    print("ai statement + references typography: ok")
+
+
 def test_generic_citation_gate():
     """问题分析里“沿用文献 [1][2] 的假设—建模—检验思路”套话必须被告警。"""
     import importlib.util
@@ -621,6 +682,7 @@ def main():
         test_figure_table_range()
         test_bib_and_abstract_purity()
         test_appendix_numbering(isolated)
+        test_ai_and_references(isolated)
         test_log_axis()
         test_heading_and_caption_style()
         test_continued_footer()
@@ -636,6 +698,7 @@ def main():
     print("Two papers reproduced; missing materials, infeasibility, changed numbers and overlap verified.")
     print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
           "quote pairing, caption syntax, figure/table range, bib/abstract purity, appendix numbering, "
+          "AI statement/reference typography, "
           "log-axis formatter, heading/caption style, continued-table footer, generic-citation gate, "
           "handwritten-number filter, heading parity, lualatex probe/fallback, flowchart backend, "
           "engine fallback and AI-disclosure whitelist verified.")

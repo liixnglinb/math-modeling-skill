@@ -104,6 +104,20 @@
 % 有序列表（假设条目 1. 2. 3.）：编号首行缩进 2 字符；缺 enumitem 退回默认。
 \IfFileExists{enumitem.sty}{\usepackage{enumitem}%
   \setlist[enumerate,1]{labelindent=2\ccwd,leftmargin=*,labelsep=0.5em,topsep=0pt,itemsep=0pt,parsep=0pt}}{}
+% 参考文献环境：与 layout.tex 同款（五号、1.28 倍行距、6pt 条间距、悬挂缩进 0.8em）。
+\newenvironment{cumcmrefs}{%
+  \begingroup\small\linespread{1.28}\selectfont
+  \begin{list}{}{%
+    \setlength{\labelwidth}{2.2em}%
+    \setlength{\labelsep}{0.8em}%
+    \setlength{\leftmargin}{\dimexpr\labelwidth+\labelsep\relax}%
+    \setlength{\rightmargin}{0pt}%
+    \setlength{\itemsep}{6pt}%
+    \setlength{\parsep}{0pt}%
+    \setlength{\topsep}{6pt}%
+    \renewcommand{\makelabel}[1]{##1\hfill}%
+  }%
+}{\end{list}\endgroup}
 \floatplacement{figure}{H}
 \floatplacement{table}{H}
 \IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{}

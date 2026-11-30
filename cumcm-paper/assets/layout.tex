@@ -34,6 +34,24 @@
 \IfFileExists{enumitem.sty}{\usepackage{enumitem}%
   \setlist[enumerate,1]{labelindent=2\ccwd,leftmargin=*,labelsep=0.5em,topsep=0pt,itemsep=0pt,parsep=0pt}}{}
 
+% 2.6) 参考文献环境（对标国奖样张）：中文宋体五号、西文 Times New Roman 五号，
+%      1.28 倍行距、6pt 条间距；严格悬挂缩进——编号 [1] 左对齐版心左侧，
+%      续行与第一行内容左端齐平，编号与内容间 0.8em，条目两端对齐。
+%      著录按 GB/T 7714-2015：期刊名/书名常规正体（不斜体）。
+\newenvironment{cumcmrefs}{%
+  \begingroup\small\linespread{1.28}\selectfont
+  \begin{list}{}{%
+    \setlength{\labelwidth}{2.2em}%
+    \setlength{\labelsep}{0.8em}%
+    \setlength{\leftmargin}{\dimexpr\labelwidth+\labelsep\relax}%
+    \setlength{\rightmargin}{0pt}%
+    \setlength{\itemsep}{6pt}%
+    \setlength{\parsep}{0pt}%
+    \setlength{\topsep}{6pt}%
+    \renewcommand{\makelabel}[1]{##1\hfill}%
+  }%
+}{\end{list}\endgroup}
+
 % 3) 三线表：表内五号字、行高 1.22、列间距 5pt，左右顶满版心。
 \AtBeginEnvironment{longtable}{\small\renewcommand{\arraystretch}{1.22}}
 \AtBeginEnvironment{table}{\small\renewcommand{\arraystretch}{1.22}}

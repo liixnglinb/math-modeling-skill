@@ -586,15 +586,12 @@ def annotate_tex(tex_text):
     tex_text = re.sub(r"\\begin\{table\}(?:\[[^\]]*\])?", r"\\begin{table}[H]", tex_text)
     ref_pos = tex_text.find(r"\section*{参考文献}")
     if ref_pos >= 0:
-        tex_text = tex_text.replace(r"\section*{参考文献}",
-                                    "\\section*{参考文献}\\begingroup\\small", 1)
-        # 小字号只作用于文献列表本身：在附录标记或文档结尾处收口。
-        app_pos = tex_text.find("\\cumcmAppendixNumbering")
-        if app_pos > ref_pos:
-            tex_text = tex_text.replace("\\clearpage\\cumcmAppendixNumbering",
-                                        "\\endgroup\\clearpage\\cumcmAppendixNumbering", 1)
-        else:
-            tex_text = tex_text.replace("\\end{document}", "\\endgroup\\end{document}", 1)
+        # AI 声明末行与“参考文献”标题之间净留 16pt：章标题自带 14pt 段前，
+        # 补 2pt 并抵消 parskip，保证净距恰为 16pt（不受模板段距影响）。
+        tex_text = tex_text.replace(
+            r"\section*{参考文献}",
+            "\\vspace{\\dimexpr 2pt-\\parskip\\relax}\\section*{参考文献}", 1)
+        tex_text = format_references(tex_text)
 
     # pandoc 会在每张表前插 \needspace{5.2cm} 防止表被劈开，但实测它会把
     # 明明放得下的符号表整块顶到下一页，留下大半页空白（国奖稿不允许）。
@@ -635,6 +632,46 @@ def continued_footer(tex_text):
         last = match.end()
     pieces.append(tex_text[last:])
     return "".join(pieces)
+
+
+def format_references(tex_text):
+    """参考文献：五号字、1.28 倍行距、6pt 条间距、严格悬挂缩进（cumcmrefs 环境）。
+
+    编号 [1] 左对齐版心左侧，续行与第一行内容左端齐平，编号与内容间 0.8em。
+    tex 直通模式手写的 thebibliography 保持原样，不强行转换。
+    """
+    head = "\\vspace{\\dimexpr 2pt-\\parskip\\relax}\\section*{参考文献}"
+    pos = tex_text.find(head)
+    if pos < 0:
+        return tex_text
+    start = pos + len(head)
+    app = tex_text.find("\\clearpage\\cumcmAppendixNumbering", start)
+    end = app if app >= 0 else tex_text.find("\\end{document}", start)
+    if end < 0:
+        return tex_text
+    body = tex_text[start:end]
+    if "\\bibitem" in body or "\\begin{thebibliography}" in body:
+        return tex_text
+    body = body.replace("\\begingroup\\small", "").replace("\\endgroup", "")
+    # pandoc 把方括号转义成 {[}1{]}；两种写法都认。条目无论空行分隔还是连写，
+    # 一律按行首编号切成独立条目。
+    label = r"(?:\[(\d+)\]|\{\[\}(\d+)\{\]\})"
+    body = re.sub(r"(?m)^(?=(?:\[\d+\]|\{\[\}\d+\{\]\}))", "\n", body)
+    items = []
+    for para in re.split(r"\n\s*\n", body.strip()):
+        para = para.strip()
+        if not para:
+            continue
+        match = re.match(label + r"\s*", para)
+        if match:
+            number = match.group(1) or match.group(2)
+            items.append("\\item[{[%s]}] %s" % (number, para[match.end():]))
+        else:
+            items.append(para)
+    if not items:
+        return tex_text
+    block = "\n\\begin{cumcmrefs}\n" + "\n".join(items) + "\n\\end{cumcmrefs}\n"
+    return tex_text[:start] + block + tex_text[end:]
 
 
 # 标题里手写的编号（“一、”“5.1 ”）在自动编号下会重复：统一剥掉，由模板编号。
