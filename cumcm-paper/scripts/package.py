@@ -10,9 +10,12 @@ Usage:
 The self-check reports file sizes, anonymity leaks, leftover AI-tool wording,
 debug residue (TODO/FIXME), machine-local absolute paths, PDF metadata, and
 whether the mandated AI declaration is present. The zip uses a strict whitelist
-and pure-Chinese top-level folders (源程序/计算结果/论文图表/自查数据), and prints
-a manifest for manual confirmation. It lists review leads and never deletes the
-official AI disclosure. See references/submission.md.
+and pure-Chinese top-level folders (源程序/计算结果/论文图表/自查数据): process drafts,
+logs, build output, preview PNGs, .html figure sources and raw problem attachments
+(both 附件* and English Data01_* style names) stay out, and nothing outside the
+whitelist gets in. It prints a manifest with per-file sizes plus a "未进包" list
+with reasons, and lists review leads; it never deletes the official AI disclosure.
+See references/submission.md.
 """
 
 import argparse
@@ -31,8 +34,16 @@ TOP_FOLDER_ZH = {"src": "源程序", "results": "计算结果", "figures": "论�
 PROCESS_NAMES = {"problem.md", "data.md", "model_plan.md", "routes.md", "claim-evidence.md",
                  "audit.json", "paper-audit.json", "review.md", "rebuttal.md", "delivery.md",
                  "originality.json", "workflow-state.json"}
-# 赛题原始附件数据按国赛规定不重复提交：按常见命名启发式拦截，人工仍需核对。
-RAW_DATA_NAME = re.compile(r"^(附件|赛题|题目原始|raw[_-]?attachment)", re.I)
+# 赛题原始附件数据按国赛规定不重复提交：按中英文常见命名启发式拦截，人工仍需核对。
+# 英文名（Data01_*.csv、dataset2.xlsx、input3.dat）与中文名（附件1.csv、赛题数据.xlsx）同等处理。
+RAW_DATA_NAME = re.compile(
+    r"^(?:附件|赛题|题目原始|raw[_-]?attachment"
+    r"|(?:data|dataset|input|attachment)[-_ ]?\d+)", re.I)
+# 制图中间文件：流程图/路线图的 HTML 模板与渲染源只用于生成图，交 PNG/PDF 成图即可。
+INTERMEDIATE_SUFFIX = {".html", ".htm"}
+# 环境与依赖目录：虚拟环境、包缓存、仓库元数据都不是交付物，支撑材料与过程存档都不收。
+ENV_DIRS = {".venv", "venv", "env", "node_modules", ".git", ".mypy_cache",
+            ".pytest_cache", ".ipynb_checkpoints", "__pycache__"}
 # 非专业命名：版本堆砌、生成痕迹、占位词（文件名与目录名都查）。
 FILENAME_BAD = re.compile(
     r"assistant|prompt|generated|final|最终版|最终稿|(?<![A-Za-z0-9])v\d+(?![0-9])", re.I)
@@ -87,6 +98,8 @@ def pdf_text_and_meta(path):
 def excluded_rel(rel):
     """存档也排除的临时/冗余产物（相对项目根的 posix 路径）。"""
     parts = rel.split("/")
+    if any(p in ENV_DIRS for p in parts):
+        return True
     if "__pycache__" in parts or rel.endswith(".pyc") or parts[-1] == ".DS_Store":
         return True
     if re.fullmatch(r"build/_[^/]*\.png", rel):
@@ -99,26 +112,36 @@ def excluded_rel(rel):
 
 
 def support_excluded(rel):
-    """支撑材料白名单之外的强制排除项：过程稿、日志、构建产物、调试图、缓存、赛题原始数据。"""
+    """支撑材料白名单之外的强制排除项：过程稿、日志、构建产物、调试图、缓存、赛题原始数据、制图中间文件。"""
+    return support_exclusion_reason(rel) is not None
+
+
+def support_exclusion_reason(rel):
+    """排除原因（None 表示保留）。打包时随清单打印，让人一眼看清哪些东西没进包、为什么。"""
     if excluded_rel(rel):
-        return True
+        return "临时/调试产物"
     parts = rel.split("/")
     name = parts[-1]
     if "build" in parts or "logs" in parts:
-        return True
+        return "构建/日志目录"
     if any(part.endswith("-artifacts") for part in parts[:-1]):
-        return True
+        return "审稿快照"
     if name in PROCESS_NAMES or fnmatch.fnmatch(name, "coverage.*"):
-        return True
+        return "过程稿"
     if name.endswith(".png") and name.startswith("_"):
-        return True
+        return "调试图"
+    if Path(name).suffix.lower() in INTERMEDIATE_SUFFIX:
+        return "制图中间文件（只交成图）"
     if RAW_DATA_NAME.match(name):
-        return True
-    return False
+        return "赛题原始附件"
+    return None
 
 
 def collect_support(project):
-    """严格白名单：最终源程序、关键结果、论文图表、自查数据与官方 AI 详情，其余一律不进。"""
+    """严格白名单：最终源程序、关键结果、论文图表、自查数据与官方 AI 详情，其余一律不进。
+
+    返回 (保留文件, [(相对路径, 排除原因)])，第二项用于在清单里交代被排除的内容。
+    """
     files = []
     for folder in TOP_FOLDER_ZH:
         root = project / folder
@@ -130,8 +153,24 @@ def collect_support(project):
         files.append(project / "results.json")
     if (project / "AI工具使用详情.pdf").is_file():
         files.append(project / "AI工具使用详情.pdf")
-    return sorted({f for f in set(files)
-                   if not support_excluded(f.relative_to(project).as_posix())})
+    kept, skipped = [], []
+    for f in sorted(set(files)):
+        rel = f.relative_to(project).as_posix()
+        reason = support_exclusion_reason(rel)
+        if reason:
+            skipped.append((rel, reason))
+        else:
+            kept.append(f)
+    return kept, skipped
+
+
+def human_size(num):
+    """清单里标注体积，方便一眼看出是否混进了几 MB 的原始数据。"""
+    if num >= 1e6:
+        return f"{num / 1e6:.2f} MB"
+    if num >= 1e3:
+        return f"{num / 1e3:.0f} KB"
+    return f"{num} B"
 
 
 def support_arcname(rel):
@@ -156,6 +195,9 @@ def main():
     project = args.project.resolve()
     desktop = args.desktop.expanduser().resolve()
     identity = [w.strip() for w in args.identity.split(",") if w.strip()]
+    # 桌面目录落在项目里会让“过程存档”把自己拷进去、无限递归，直接拦下。
+    if desktop == project or project in desktop.parents:
+        parser.exit(2, f"--desktop 不能放在项目目录内（会被过程存档递归拷贝）：{desktop}\n")
     paper = project / "build" / "paper.pdf"
     if not paper.is_file():
         parser.exit(2, f"Missing compiled paper: {paper}\nRun paper.py first.\n")
@@ -175,7 +217,7 @@ def main():
     shutil.copyfile(paper, submit_paper)
 
     # 2. Supporting materials zip：白名单收集 + 一级大文件夹纯中文映射。
-    support_files = collect_support(project)
+    support_files, support_skipped = collect_support(project)
     has_ai_detail = any(f.name == "AI工具使用详情.pdf" for f in support_files)
     zip_path = submit / "支撑材料.zip"
     manifest = []
@@ -276,6 +318,7 @@ def main():
         "paper_mb": round(submit_paper.stat().st_size / 1e6, 2),
         "support_files": len(support_files), "ai_detail_present": has_ai_detail,
         "zip_manifest": manifest,
+        "zip_skipped": [{"name": rel, "reason": reason} for rel, reason in support_skipped],
         "findings": [{"type": k, "where": w, "detail": d} for k, w, d in findings],
         "reminder": "定稿后先生成 MD5 再上传一致文件，之后不要再改动；身份与 AI 痕迹命中请人工核对。",
     }
@@ -284,18 +327,29 @@ def main():
 
     print(f"提交版: {submit}")
     print(f"过程存档: {archive}")
-    print(f"论文 {report['paper_mb']} MB；支撑材料文件 {len(support_files)} 个。")
+    print(f"论文 {report['paper_mb']} MB；支撑材料文件 {len(support_files)} 个"
+          f"；另有 {len(support_skipped)} 个未进包。")
     if manifest:
         total_mb = sum(item["bytes"] for item in manifest) / 1e6
         print(f"\n支撑材料.zip 清单（{len(manifest)} 个文件，{total_mb:.2f} MB，请逐项确认无多余文件）：")
         groups = {}
         for item in manifest:
             top = item["name"].split("/")[0] if "/" in item["name"] else "（根目录）"
-            groups.setdefault(top, []).append(item["name"])
-        for top, names in groups.items():
-            print(f"  {top}/（{len(names)}）")
-            for name in names:
-                print(f"    {name}")
+            groups.setdefault(top, []).append(item)
+        for top, items in groups.items():
+            print(f"  {top}/（{len(items)}）")
+            for item in items:
+                print(f"    {item['name']}（{human_size(item['bytes'])}）")
+    if support_skipped:
+        visible = sorted(support_skipped, key=lambda item: (item[1], item[0]))[:12]
+        print(f"\n未进包 {len(support_skipped)} 个（成图交 PNG/PDF、原始附件不重复提交）：")
+        for rel, reason in visible:
+            print(f"  - {rel} —— {reason}")
+        if len(support_skipped) > len(visible):
+            print(f"  …另有 {len(support_skipped) - len(visible)} 个同类文件")
+        if any(RAW_DATA_NAME.match(Path(rel).name) for rel, _ in support_skipped):
+            print("  提示：英文命名的赛题附件（如 Data01_*.csv）同样按规则排除；"
+                  "若其中有你二次加工过的数据，改个中文名放进“自查数据”即可重新入包。")
     if findings:
         print(f"\n待核对 {len(findings)} 项：")
         for k, w, d in findings:

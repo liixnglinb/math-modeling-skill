@@ -686,6 +686,8 @@ def test_package_minimal(isolated, project):
     (folder / "src" / "helper.py").write_text("def assist():\n    return 1\n", encoding="utf-8")
     (folder / "src" / "review.md").write_text("过程审稿稿，不应进包。\n", encoding="utf-8")
     (folder / "src" / "solver_v2.py").write_text("print(2)\n", encoding="utf-8")
+    (folder / "src" / ".venv").mkdir()
+    (folder / "src" / ".venv" / "site_junk.py").write_text("print(3)\n", encoding="utf-8")
     (folder / "src" / "debug_notes.py").write_text(
         "# TODO: remove\npath = r'C:\\Users\\张三\\data'\n", encoding="utf-8")
     (folder / "results").mkdir()
@@ -695,9 +697,12 @@ def test_package_minimal(isolated, project):
     (folder / "figures" / "plot_cost.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     (folder / "figures" / "_v_debug.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     (folder / "figures" / "_scratch.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (folder / "figures" / "roadmap.html").write_text("<html>路线图源文件</html>", encoding="utf-8")
     (folder / "data").mkdir()
     (folder / "data" / "own_survey.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    (folder / "data" / "derived_summary.csv").write_text("k,v\n1,2\n", encoding="utf-8")
     (folder / "data" / "附件1.csv").write_text("赛题原始数据\n", encoding="utf-8")
+    (folder / "data" / "Data01_params.csv").write_text("raw,1\n", encoding="utf-8")
     (folder / "logs" / "run-artifacts").mkdir(parents=True)
     (folder / "logs" / "run-artifacts" / "trace.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     (folder / "build" / "_tmp.png").write_bytes(b"\x89PNG\r\n\x1a\n")
@@ -706,7 +711,10 @@ def test_package_minimal(isolated, project):
     (folder / ".DS_Store").write_bytes(b"\x00")
     (folder / "AI工具使用详情.pdf").write_bytes(b"%PDF-1.4\n% disclosure\n%%EOF\n")
     desktop = isolated / "pkgmin-desktop"
-    cli(SCRIPTS / "package.py", folder, "--desktop", desktop)
+    # 桌面目录落在项目内会被过程存档递归自拷，必须直接拒绝。
+    cli(SCRIPTS / "package.py", folder, "--desktop", folder / "out",
+        expected=2, contains="不能放在项目目录内")
+    out = cli(SCRIPTS / "package.py", folder, "--desktop", desktop)
     submit = desktop / "参赛作品"
     assert {p.name for p in submit.iterdir()} == {"参赛论文.pdf", "支撑材料.zip"}
     assert (desktop / "建模过程存档").is_dir()
@@ -716,13 +724,24 @@ def test_package_minimal(isolated, project):
     assert tops <= {"源程序", "计算结果", "论文图表", "自查数据"}, tops
     for expect in ("源程序/helper.py", "源程序/solve.py", "计算结果/results.json",
                    "计算结果/summary.json", "论文图表/plot_cost.png",
-                   "自查数据/own_survey.csv", "AI工具使用详情.pdf"):
+                   "自查数据/own_survey.csv", "自查数据/derived_summary.csv",
+                   "AI工具使用详情.pdf"):
         assert expect in names, (expect, names)
-    for banned in ("review.md", "coverage", "附件1", "_v_debug", "_scratch", "logs/",
-                   "build/", "__pycache__", ".DS_Store", "problem.md"):
+    for banned in ("review.md", "coverage", "附件1", "Data01", "roadmap.html",
+                   "_v_debug", "_scratch", ".venv", "site_junk",
+                   "logs/", "build/", "__pycache__", ".DS_Store", "problem.md"):
         assert not any(banned in n for n in names), (banned, names)
+    assert not (desktop / "建模过程存档" / "src" / ".venv").exists(), "虚拟环境不该进过程存档"
+    # 清单要能逐项核对：每行带体积，且被排除项连同原因一起交代。
+    assert "论文图表/plot_cost.png（" in out, out
+    assert "未进包" in out and "roadmap.html" in out and "制图中间文件" in out, out
+    assert "Data01_params.csv" in out and "赛题原始附件" in out, out
     report = json.loads((desktop / "建模过程存档" / "提交自检报告.json").read_text(encoding="utf-8"))
     assert sorted(item["name"] for item in report["zip_manifest"]) == sorted(names)
+    skipped = {item["name"]: item["reason"] for item in report["zip_skipped"]}
+    assert "figures/roadmap.html" in skipped and "制图中间文件" in skipped["figures/roadmap.html"]
+    assert "data/Data01_params.csv" in skipped, skipped
+    assert "data/derived_summary.csv" not in skipped, skipped
     kinds = {item["type"] for item in report["findings"]}
     assert "debug_residue" in kinds and "local_path" in kinds, kinds
     assert any("solver_v2.py" in item["where"] and item["type"] == "filename"
