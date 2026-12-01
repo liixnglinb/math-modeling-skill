@@ -41,12 +41,26 @@ CJK = re.compile(r"[\u4e00-\u9fff]")
 # 检查的 type 名；paper.py 用它在 --check 时替换旧结果而不是重复追加。
 GATE_TYPES = ("empty_claim_words", "formula_wall", "figure_no_discussion",
               "analysis_has_formula", "abstract_contamination", "bib_inline_comment",
-              "analysis_generic_citation")
+              "analysis_generic_citation", "thousand_separator_mixed", "table_missing_unit")
 
 BODY_MARK = "<!-- cumcm:body -->"
 # 摘要纯净度：赛事名/赛题年份/源码文件名都不该出现在摘要里。
-CONTEST_NAME = re.compile(r"高教社杯|全国大学生数学建模|数学建模竞赛|CUMCM")
+CONTEST_NAME = re.compile(
+    r"高教社杯|全国大学生数学建模|数学建模竞赛|CUMCM|亚太赛|APMCM|"
+    r"美国大学生数学建模|MCM/ICM|美赛")
+# “subject to”英文裸写 + 连续堆公式：中文论文里最典型的“公式墙”。
+SUBJECT_TO = re.compile(r"subject\s+to|s\.t\.(?!\w)", re.I)
+MD_MATH = re.compile(r"\$\$.*?\$\$", re.S)
+# 千分位：空格分组（12 000）与逗号分组（12,000）不得混用。
+THOUSAND_SPACE = re.compile(r"(?<![\d.])\d{1,3}(?:[ \u00a0\u2009]\d{3})+(?![\d])")
+THOUSAND_COMMA = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{3})+(?![\d])")
+# 单位线索：表头或表题至少出现一个，否则视为“结果表没写单位”。
+UNIT_HINT = re.compile(
+    r"kW|kWh|MW|MWh|kVA|MPa|℃|%|元|万元|亿元|小时|分钟|秒|天|周|月|年|"
+    r"km|kg|吨|米|千米|箱|次|组|台|件|人|个|单位|量纲|h\b|s\b|m/s|m2|m³")
 CONTEST_YEAR = re.compile(r"(?:19|20)\d{2}\s*年[^。\n]{0,24}(?:竞赛|国赛|杯|赛题|[A-E]\s*题)")
+# 表内出现「像数值的内容」才把这张表当结果表要求单位；纯定性表（方案对比、符号说明）跳过。
+NUMERIC_CELL = re.compile(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.])")
 SOURCE_FILE = re.compile(r"[\w./\\-]+\.(?:py|ipynb|json|csv|tex|md)\b")
 # 参考文献条目末尾的括号自述（文献对话必须写在正文引用处）。
 BIB_ENTRY = re.compile(r"^\s*(?:\[\d+\]|\d+\s*[.、)])\s*\S")
@@ -229,6 +243,94 @@ def check_analysis_generic_citation(markdown):
                      "算法原型或统计方法首次出现处。"}]
 
 
+def check_subject_to_wall(text, markdown=False, min_cjk=15):
+    """“subject to”英文裸写后连堆 ≥4 个公式、中间几乎没有中文：公式墙的变体。"""
+    pattern = MD_MATH if markdown else DISPLAY_MATH
+    for hit in SUBJECT_TO.finditer(text):
+        window = text[hit.start():hit.start() + 1800]
+        equations = list(pattern.finditer(window))
+        if len(equations) < 4:
+            continue
+        loose = sum(1 for left, right in zip(equations, equations[1:])
+                    if _cjk_count(window[left.end():right.start()]) < min_cjk)
+        if loose >= 3:
+            return [{"type": "formula_wall",
+                     "examples": [{"kind": "subject_to",
+                                   "after": window[:48].replace("\n", " ").strip(),
+                                   "equations": len(equations)}],
+                     "note": "“subject to”英文裸写后连堆 4 个以上公式、中间没有中文过渡："
+                             "改成“约束条件为”“在……约束下”，每个约束前一句中文说明它管什么，"
+                             "并给符号含义与量纲。"}]
+    return []
+
+
+def check_thousand_separators(text):
+    """千分位空格（12 000）与逗号（12,000）混用：全篇只留一种，比赛稿默认空格分组。"""
+    spaced = THOUSAND_SPACE.findall(text or "")
+    comma = THOUSAND_COMMA.findall(text or "")
+    if not spaced or not comma:
+        return []
+    return [{"type": "thousand_separator_mixed",
+             "examples": {"space": spaced[:3], "comma": comma[:3]},
+             "note": "千分位混用：同一篇里既有“12 000”又有“12,000”。正文与表格统一用空格分组"
+                     "（中文论文惯例），数字绑定与 Excel 交付值保持一致。"}]
+
+
+def _table_units_hits(markdown):
+    """逐张 Markdown 表检查表头/表题是否给单位；返回缺单位的表（表头摘要 + 行号）。"""
+    lines = markdown.splitlines()
+    hits = []
+    index = 0
+    while index < len(lines):
+        if not lines[index].strip().startswith("|"):
+            index += 1
+            continue
+        start = index
+        block = []
+        while index < len(lines) and lines[index].strip().startswith("|"):
+            block.append(lines[index].strip())
+            index += 1
+        header = block[0] if block else ""
+        if set(header.replace("|", "").replace("-", "").strip()) <= set(": "):
+            continue                      # 纯分隔行，不是表头
+        caption = ""
+        for back in range(start - 1, max(-1, start - 4), -1):
+            if lines[back].strip():
+                caption = lines[back].strip()
+                break
+        if UNIT_HINT.search(header) or UNIT_HINT.search(caption):
+            continue
+        data = " ".join(block[1:])
+        if not NUMERIC_CELL.search(data):
+            continue                      # 纯定性表（方案对比、符号说明）不要求单位
+        hits.append({"line": start + 1, "header": header[:60], "caption": caption[:40]})
+    return hits
+
+
+def _table_units_hits_tex(tex):
+    """tex 直通：longtable / tabularx 的表头行（\toprule 与 \midrule 之间）查单位。"""
+    hits = []
+    for block in re.findall(r"\\begin\{(?:longtable|tabularx)\}.*?\\midrule(.*?)(?:\\end|\\bottomrule)",
+                            tex, re.S):
+        header = block.split("\\\\")[0] if block else ""
+        if UNIT_HINT.search(header):
+            continue
+        hits.append({"header": header.strip()[:60]})
+    return hits
+
+
+def check_table_units(markdown=None, tex=None, limit=4):
+    """正文结果表必须给单位：表头和表题都没有单位时提示补上。"""
+    hits = _table_units_hits(markdown) if markdown else []
+    if not hits and tex:
+        hits = _table_units_hits_tex(tex)
+    if not hits:
+        return []
+    return [{"type": "table_missing_unit", "examples": hits[:limit],
+             "note": "表格表头与表题都没有单位：结果表一律在表头写“功率（kW）”“电量（kWh）”"
+                     "这样的单位，或单独留“单位”列；坐标轴同理。"}]
+
+
 def check(markdown=None, tex=None, min_discussion=100, min_gap_cjk=15):
     """跑全部检查，返回 paper.py 风格的 warning 列表。"""
     findings = []
@@ -239,8 +341,15 @@ def check(markdown=None, tex=None, min_discussion=100, min_gap_cjk=15):
         findings += check_abstract_purity(markdown)
         findings += check_bib_comments(markdown)
         findings += check_analysis_generic_citation(markdown)
+        findings += check_subject_to_wall(markdown, markdown=True, min_cjk=min_gap_cjk)
+        findings += check_thousand_separators(markdown)
+        findings += check_table_units(markdown, tex)
     if tex:
         findings += check_formula_wall(tex, min_cjk=min_gap_cjk)
+        findings += check_thousand_separators(tex)
+        if not markdown:
+            findings += check_subject_to_wall(tex, markdown=False, min_cjk=min_gap_cjk)
+            findings += check_table_units(None, tex)
     elif markdown:
         # 只有 markdown 时（单元测试、早期草稿）也检查公式墙。
         findings += check_formula_wall(markdown, min_cjk=min_gap_cjk)

@@ -390,6 +390,41 @@ def pdf_structure(pdf, aux, latex, backend):
     # 摘要"占满首页"是正式论文的要求（正文 8 页以上）。4–6 页的示例/短稿没有这个体量，
     # 只给提示，不判失败，否则 examples 里的最小样例永远过不了。
     long_paper = count >= 8
+    # 换 Agent 执行时最常见的四类“看起来成功”的硬伤，全部升级成硬检查：
+    # 首页页码/页眉、目录页、AI 声明缺位、文献零引用、图表题冒号、附录被表格顶开。
+    page_one_lines = [line.strip() for line in page_one.splitlines() if line.strip()]
+    # 页码只会出现在页眉/页脚，也就是整页文本的首行或末行；正文里的孤立数字不算。
+    cover_standalone_numbers = [line for line in page_one_lines[:1] + page_one_lines[-1:]
+                                if re.fullmatch(r"\d{1,3}", line)]
+    toc_pages = [index for index, text in enumerate(footers, 1)
+                 if re.search(r"(?m)^\s*目\s*录\s*$", text)]
+    caption_colon = [match.group(0) for match in
+                     re.finditer(r"(图|表)\s*\d+\s*[:：]", latex)]
+    caption_colon += [match.group(0) for match in
+                      re.finditer(r"(?m)^\s*(图|表)\s*\d+\s*[:：]", "\n".join(footers))]
+    ref_head = re.search(r"\\section\*?\{\s*参\s*考\s*文\s*献\s*\}", latex)
+    ref_block = latex[ref_head.end():] if ref_head else ""
+    refs_present = bool(re.search(r"\\bibitem|\\begin\{cumcmrefs\}|\\begin\{thebibliography\}",
+                                  latex)) or bool(
+        re.search(r"(?m)^\s*\[(\d{1,3})\]\s+\S|\\item\s*\[\s*\{?\[(\d+)\]", ref_block))
+    doc_start = latex.find("\\begin{document}")
+    body_start = doc_start if doc_start >= 0 else 0
+    body_end = ref_head.start() if ref_head and ref_head.start() > body_start else len(latex)
+    # 导言区注释里就有 “[1] 左对齐” 这类字样，统计引用必须先切出正文并去掉注释。
+    body_tex = re.sub(r"(?m)(?<!\\)%.*$", "", latex[body_start:body_end])
+    # pandoc 会把方括号引用转义成 {[}1{]}，统计前先还原，否则“引用过”会被判成 0。
+    body_tex = body_tex.replace("{[}", "[").replace("{]}", "]")
+    body_citations = len(re.findall(r"\\cite(?:p|t)?\*?(?:\[[^\]]*\])?\{", body_tex))
+    body_citations += len(set(re.findall(r"(?<![!0-9])\[(\d{1,3})\](?!\()", body_tex)))
+    # 声明必须是独立章（\section*{AI 工具使用声明}），导言区注释里提到这几个字不算。
+    ai_pos = re.search(r"\\section\*?\{\s*(?:AI|ai)[^}]{0,12}(?:声明|说明|记录)", latex)
+    # 声明必须在“参考文献”章标题之前；只认章标题，不认正文里提到的“参考文献”四个字。
+    ai_declared = bool(ai_pos) and (not ref_head or ai_pos.start() < ref_head.start())
+    appendix_page = footers[pages["appendix"] - 1] if pages["appendix"] <= count else ""
+    # 去掉页脚页码后再看首行：附录首页第一行必须是“附录”标题。
+    appendix_lines = [line.strip() for line in appendix_page.splitlines()
+                      if line.strip() and not re.fullmatch(r"\d{1,3}", line.strip())]
+    appendix_first = appendix_lines[0] if appendix_lines else ""
     checks = {
         "abstract_one_page": pages["body"] == 2,
         "abstract_keywords_on_page_one": "关键词" in page_one and "关键词" not in page_two,
@@ -399,15 +434,33 @@ def pdf_structure(pdf, aux, latex, backend):
         "a4": a4,
         "within_20_megabytes": Path(pdf).stat().st_size <= 20_000_000,
         "empty_pdf_author": not author.strip(),
-        "no_generated_toc": r"\tableofcontents" not in latex,
+        "no_generated_toc": (r"\tableofcontents" not in latex) and not toc_pages,
         "continuous_footer_numbers": footer_numbered,
+        # 首页不许出现独立成行的页码（页眉由 layout.tex 统一关掉）。
+        "no_page_number_on_cover": not cover_standalone_numbers,
+        # 用了 AI 就必须有声明，且声明必须在参考文献之前。
+        "has_ai_declaration": ai_declared,
+        # 有文献列表就必须在正文真引用过，杜绝“孤立文献凑数”。
+        "bibliography_cited_in_body": (not refs_present) or body_citations > 0,
+        # 图表题不许带冒号（“图 1：xxx” 是最常见的版式硬伤）。
+        "no_colon_in_captions": not caption_colon,
+        # 附录首页第一行必须是“附录”标题：表格漂到标题上方等于整章空置。
+        "no_float_before_appendix": appendix_first.startswith("附录"),
+        # 直通 tex 手写 [htbp]/[t]/[b] 会被强制改成 [H]；这条保证没有漏网的浮动体。
+        "float_placement_H": not re.search(r"\\begin\{table\}\[(?!H\])", latex),
         # 首页：标题→“摘 要”≈14pt 间距（顶端差约 32pt），“摘 要”→首行≈10pt（约 27pt）。
         "abstract_heading_tight": bool(gaps) and 28 <= gaps[0] <= 38 and 22 <= gaps[1] <= 31,
         # 只卡下限：留白过多要补内容。贴底（>0.95）不判失败，但会在 warnings 里提示余量不足。
         "abstract_fills_page": fill is not None and (fill >= 0.80 or not long_paper),
     }
     return dict(pages=count, body_starts=pages["body"], appendix_starts=pages["appendix"],
-                cover_gaps=gaps, cover_fill=fill, short_paper=not long_paper, checks=checks)
+                cover_gaps=gaps, cover_fill=fill, short_paper=not long_paper,
+                hard_hits={"cover_numbers": cover_standalone_numbers[:3],
+                           "toc_pages": toc_pages,
+                           "caption_colon": caption_colon[:5],
+                           "citations": body_citations,
+                           "references": refs_present},
+                checks=checks)
 
 
 def layout_warnings(tex_text, abstract):
@@ -894,6 +947,9 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
             tex_text = tex.read_text(encoding="utf-8")
         else:
             tex_text = annotated
+        # 直通 tex 里手写的 [htbp]/[t]/[b] 会被下面强制改成 [H]，先把违规位置记下来提醒作者。
+        loose_floats = [spec for spec in re.findall(r"\\begin\{table\}\[([^\]]*)\]", tex_text)
+                        if "H" not in spec]
         tex.write_text(annotate_tex(tex_text), encoding="utf-8")
         command = [engine, "-no-shell-escape", "-halt-on-error", "-interaction=nonstopmode",
                    "-recorder", "-output-directory=" + folder.name, f"{folder.name}/{tex.name}"]
@@ -912,6 +968,10 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
 
     warnings = review_warnings(expanded, raw_abstract)
     warnings.extend(quote_warnings)
+    if loose_floats:
+        warnings.append({"type": "float_placement_rewritten", "specs": loose_floats[:5],
+                         "note": "手写的 \\begin{table}[htbp]/[t]/[b] 已强制改为 [H]：表格一旦浮动就会"
+                                 "漂到章标题之前、把整章顶空。直通 tex 请直接写 [H]。"})
     warnings.extend(layout_warnings(files["paper.tex"].read_text(encoding="utf-8"), raw_abstract))
     if quality_gate is not None:
         warnings.extend(quality_gate.check(

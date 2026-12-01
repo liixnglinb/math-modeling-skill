@@ -71,8 +71,10 @@ def test_layout_audit(isolated):
         "# 符号说明\n\n| 序号 | 符号 | 含义 | 单位 |\n| --- | --- | --- | --- |\n"
         "| 1 | $\\Omega$, $R_0$ | 两个符号挤一行 | — |\n| 2 | $P$ | 功率 | kW |\n\n"
         "表 1  符号表\n\n| 指标 | 甲 | 乙 | 丙 | 丁 | 戊 |\n| --- | --- | --- | --- | --- | --- |\n"
-        "| 数值 | 1 | 2 | 3 | 4 | 5 |\n\n表 2  宽表\n\n<!-- cumcm:appendix -->\n\n# 参考文献\n\n"
-        "[1] 测试专用已引用资料。\n[2] 测试专用孤立资料。\n",
+        "| 数值 | 1 | 2 | 3 | 4 | 5 |\n\n表 2  宽表\n\n"
+        "# AI 工具使用声明\n\n本样稿由脚本生成并复算，仅用于版式测试。\n\n"
+        "# 参考文献\n\n[1] 测试专用已引用资料。\n[2] 测试专用孤立资料。\n\n"
+        "<!-- cumcm:appendix -->\n\n# 附录　测试说明\n\n探针附录正文。\n",
         encoding="utf-8")
     cli(SCRIPTS / "paper.py", folder / "paper.md", folder / "claims.json", "--out", folder / "build")
     audit = load(folder / "build" / "paper-audit.json")
@@ -166,6 +168,27 @@ def test_quality_gate(isolated):
     cli(SCRIPTS / "quality_gate.py", source, "--json", report)
     payload = load(report)
     assert payload["count"] >= 2, payload
+
+    # 换 Agent 实测暴露的三项：subject to 公式墙、千分位混用、结果表无单位。
+    wall = ("# 模型建立\n\n所有约束平铺成 subject to 一串公式：\n\n"
+            "$$a=1$$\n\n$$b=2$$\n\n$$c=3$$\n\n$$d=4$$\n")
+    kinds = {item["type"] for item in gate.check(markdown=wall)}
+    assert "formula_wall" in kinds, kinds
+    thousand = "# 结果\n\n第一年用电 12 000 kWh，第二年 15,000 kWh。\n"
+    kinds = {item["type"] for item in gate.check(markdown=thousand)}
+    assert "thousand_separator_mixed" in kinds, kinds
+    no_unit = ("# 求解结果\n\n表 1 各时段出力\n\n| 时段 | 光伏 | 风电 |\n| --- | --- | --- |\n"
+               "| 1 | 120 | 80 |\n| 2 | 135 | 92 |\n")
+    kinds = {item["type"] for item in gate.check(markdown=no_unit)}
+    assert "table_missing_unit" in kinds, kinds
+    qualitative = ("# 方案对比\n\n表 2 方案优劣\n\n| 方案 | 优点 | 风险 |\n| --- | --- | --- |\n"
+                   "| 甲 | 快 | 高 |\n| 乙 | 稳 | 低 |\n")
+    kinds = {item["type"] for item in gate.check(markdown=qualitative)}
+    assert "table_missing_unit" not in kinds, kinds
+    contest = ("# 摘要\n\n本文以 2026 年高教社杯全国大学生数学建模竞赛 A 题为背景。\n\n"
+               "<!-- cumcm:body -->\n\n# 问题重述\n\n正文。\n")
+    kinds = {item["type"] for item in gate.check(markdown=contest)}
+    assert "abstract_contamination" in kinds, kinds
 
 
 def test_consistency_check(isolated):
@@ -438,6 +461,76 @@ def test_dual_key_value_table():
     print("dual key-value table: ok")
 
 
+def test_hard_gates(isolated):
+    """防绕过硬门禁：目录页/首页页码、缺 AI 声明/文献零引用、图表题冒号、日期轴叠字。"""
+    folder = isolated / "gates"
+    folder.mkdir()
+    (folder / "results.json").write_text(json.dumps({"score": 1.234}), encoding="utf-8")
+    (folder / "claims.json").write_text(json.dumps({
+        "s": {"file": "results.json", "key": "/score", "question": "Q1",
+              "evidence": "solve.py", "format": ".2f"}}), encoding="utf-8")
+
+    # ① 目录页 + 首页页码：两个硬检查都必须 false（退出码 1）。
+    (folder / "paper.md").write_text(
+        "---\ntitle: \"门禁探针\"\n---\n\n# 摘要\n\n"
+        "**针对问题 1、**门禁探针摘要，数值 {{claim:s}}。\n\n"
+        "**关键词：**甲；乙；丙\n\n"
+        "```{=latex}\n\\tableofcontents\n\\vfill\n\\begin{center}1\\end{center}\n```\n\n"
+        "<!-- cumcm:body -->\n\n# 问题与数据\n\n探针正文，不提任何图表。\n\n"
+        "<!-- cumcm:appendix -->\n\n# 附录　测试\n\n附录正文。\n",
+        encoding="utf-8")
+    output = cli(SCRIPTS / "paper.py", folder / "paper.md", folder / "claims.json",
+                 "--out", folder / "build", expected=1)
+    assert "no_generated_toc" in output and "no_page_number_on_cover" in output, output
+
+    # ② 缺 AI 声明 + 文献零引用：两条硬检查都要拦住。
+    (folder / "paper.md").write_text(
+        "---\ntitle: \"门禁探针\"\n---\n\n# 摘要\n\n"
+        "**针对问题 1、**门禁探针摘要，数值 {{claim:s}}。\n\n"
+        "**关键词：**甲；乙；丙\n\n<!-- cumcm:body -->\n\n# 问题与数据\n\n"
+        "探针正文，只说“如表 1 给出结论”，不写方括号引用。\n\n"
+        "# 参考文献\n\n[1] 一条从来没人引用过的文献。\n\n"
+        "<!-- cumcm:appendix -->\n\n# 附录　测试\n\n附录正文。\n",
+        encoding="utf-8")
+    output = cli(SCRIPTS / "paper.py", folder / "paper.md", folder / "claims.json",
+                 "--out", folder / "build", expected=1)
+    assert "has_ai_declaration" in output, output
+    assert "bibliography_cited_in_body" in output, output
+
+    # ③ 图表题带冒号：硬拦截。
+    (folder / "paper.md").write_text(
+        "---\ntitle: \"门禁探针\"\n---\n\n# 摘要\n\n"
+        "**针对问题 1、**门禁探针摘要，数值 {{claim:s}}。\n\n"
+        "**关键词：**甲；乙；丙\n\n<!-- cumcm:body -->\n\n# 问题与数据\n\n"
+        "图 1：带冒号的图题是硬伤。\n\n"
+        "# AI 工具使用声明\n\n本样稿由脚本生成，仅用于门禁测试。\n\n"
+        "<!-- cumcm:appendix -->\n\n# 附录　测试\n\n附录正文。\n",
+        encoding="utf-8")
+    output = cli(SCRIPTS / "paper.py", folder / "paper.md", folder / "claims.json",
+                 "--out", folder / "build", expected=1)
+    assert "no_colon_in_captions" in output, output
+
+    # ④ 日期轴叠字检测：密集月度刻度默认重叠，set_date_axis 后归零。
+    import importlib.util
+    import matplotlib
+    matplotlib.use("Agg")
+    spec = importlib.util.spec_from_file_location("plot_style_probe",
+                                                  EXAMPLES.parent / "cumcm-paper" / "assets" / "plot_style.py")
+    plot_style = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plot_style)
+    import datetime as dt
+    import matplotlib.pyplot as plt
+    plot_style.setup_pub_style()
+    days = [dt.date(2025, 1, 1) + dt.timedelta(days=15 * index) for index in range(24)]
+    fig, ax = plt.subplots(figsize=(3.3, 2.6))
+    ax.plot(days, list(range(24)))
+    assert plot_style.check_tick_overlap(fig), "18 个月以上密集日期轴必须被检出重叠"
+    plot_style.set_date_axis(ax, max_ticks=6)
+    assert not plot_style.check_tick_overlap(fig), "set_date_axis 之后不应再有刻度重叠"
+    plt.close(fig)
+    print("hard gates (toc/cover number/AI/citation/caption colon/date ticks): ok")
+
+
 def test_cross_platform_fallbacks(isolated):
     """无 PyMuPDF 走 poppler、直通 tex 的参考文献/表格识别、僵尸锁自动清理。"""
     import importlib.util
@@ -575,6 +668,7 @@ def test_ai_and_references(isolated):
                  "参考文献核查、工作台账整理和论文数值同步，详细使用情况见支撑材料。")
     text = text.replace(
         "# AI 工具使用说明\n\n此文为 Codex 生成并运行验证的模拟参考样稿。实际竞赛披露应根据参赛团队的真实记录和当届规定。",
+        "本节的方法框架参考了文献 [1] 与文献 [2] 的建模思路，数值口径与文献一致。\n\n"
         "# AI 工具使用声明\n\n" + statement + "\n\n# 参考文献\n\n"
         "[1] 测试作者甲, 测试作者乙. 一个足够长的测试文献标题用于验证悬挂缩进的对齐效果[J]. "
         "测试期刊, 2024, 12(3): 100-110. 这条目特意写得很长，以便在版心宽度内折行，"
@@ -913,6 +1007,7 @@ def main():
         test_figure_routing_assets()
         test_dual_key_value_table()
         test_cross_platform_fallbacks(isolated)
+        test_hard_gates(isolated)
         test_heading_and_caption_style()
         test_continued_footer()
         test_generic_citation_gate()

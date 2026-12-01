@@ -13,6 +13,36 @@ description: 专用于全国大学生数学建模竞赛（CUMCM、数模国赛�
 - **审题和路线不能选偏**：这两步选偏，后面再工整也是错的，各设审核点逐条把关。
 - **诚实交付**：缺件、不可行、证据不足的小问如实标注，不伪造结果。
 
+## 不可绕过铁律（换任何模型、任何 Agent 都必须执行）
+
+1. **严禁自写导言区**：不得绕过 `scripts/paper.py` + `assets/layout.tex`（无 ctex 时 `assets/layout_lualatex.tex`）自己手搓 LaTeX 导言区、直接调 `xelatex`/`pdflatex` 交付。手搓必然丢掉：首页无页码、中文一级标题居中、图表题五号加粗、三线表留白、参考文献悬挂缩进、AI 声明位置。**版式只能由脚本产出**。
+2. **交付必须附校验回执**：无论 `strict` 还是 `express`，最终答复里必须贴 `build/paper-audit.json` 的核心字段——`engine`、`pages`、`claims` 绑定数、`checks` 中全部为 `true` 的项、`warnings` 条数。**缺这份回执 = 未通过 Skill 交付**，不要声称"已完成"。
+
+回执模板（照抄数字，不要编）：
+
+```
+校验回执：engine=xelatex, pages=26, claims=17
+checks=true：abstract_one_page, body_starts_with_section, no_generated_toc,
+             no_page_number_on_cover, has_ai_declaration, bibliography_cited_in_body,
+             no_colon_in_captions, no_float_before_appendix, float_placement_H, …
+warnings=3
+```
+
+3. **warning 不是通过**：`paper.py` 退出码 0 只说明没有硬阻断项，`warnings` 必须逐条回修或明确记录"为什么不改"。凡是 `figure_table_ref_range`、`term_alias` 这类 error 级提示（`consistency_ok=false`），一律当作失败处理。
+
+## 10 条红线速查卡（弱模型没读 references/ 时，至少守住这 10 条）
+
+1. 首页**无页码**、**不写赛题名副标题**（"2026 年高教社杯……"），题目下方直接"摘 要"。
+2. **禁止目录页、禁止默认页眉**：不写 `\tableofcontents`，不用 `fancyhdr` 自加页眉。
+3. 一级标题"一、 问题重述"：中文数字、居中、纯黑、无冒号、不编号。
+4. 二三级标题 12pt 加粗、左对齐，不用彩色、不缩进成段。
+5. 模型假设用 `1. 2. 3.` 编号，缩进 2 字符，一条一句。
+6. 符号表固定 4 列（序号/符号/含义/单位）、顶满版心、**一行一个符号**。
+7. 必配图 1（背景/场景图）与图 2（三栏技术路线图），和数据图一样必须目检。
+8. 图题表题"五号、加粗、居中、无冒号"；表题在上、图题在下。
+9. 参考文献**正上方**必须有 2 行标准 AI 声明；文末每条文献**正文必须有引用**。
+10. 所有图表（数据图、示意图、流程图）**交付前逐张视觉目检零重叠**：X 轴日期密集时用 `plot_style.set_date_axis(ax)`，柱状图统一五色板、不许单柱彩虹。
+
 ## 文档导航地图（先读这里，知道每步去哪查规则）
 
 整套 skill 的规则分散在 `references/` 下，**按建模的实际顺序读**，不要一次全读。每个阶段只读对应的那份：

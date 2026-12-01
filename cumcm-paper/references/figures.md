@@ -53,7 +53,7 @@
 
 **简单数据图不强求复杂装饰，但必须守住五条不可妥协的视觉底线**（零重叠美观底线）：
 
-1. **零文字重叠**：图例条目 ≥3 一律走 `place_clean_legend()` 放图外底部；对数轴一律走 `set_log_axis()` 关闭次刻度科学计数法；子图顶部统计标注（如 `p=...`）前强制 `annotation_headroom(ax)` 把 `ylim` 上扩 ≥15%。
+1. **零文字重叠**：图例条目 ≥3 一律走 `place_clean_legend()` 放图外底部；对数轴一律走 `set_log_axis()` 关闭次刻度科学计数法；**时间轴一律走 `set_date_axis()` 限制刻度数**（否则 `2025-012025-03` 叠字）；子图顶部统计标注（如 `p=...`）前强制 `annotation_headroom(ax)` 把 `ylim` 上扩 ≥15%；`finalize_figure()` 里的 `check_tick_overlap()` 报警必须回修。
 2. **零标签裁切**：统一使用 `constrained_layout=True` 或 `finalize_figure()` 的 `bbox_inches="tight", pad_inches=0.12`。
 3. **留白与比例克制**：避免单图过度拉扁或拉高，字体在缩小到版面 70% 宽时仍清晰易读。
 4. **配色克制统一**：全篇数据图共享同一套低饱和学术色板（`PALETTE` 五色），不出现高饱和刺眼红绿蓝。
@@ -239,6 +239,14 @@ Flexbox/Grid 会随文字自动撑开圆角卡片，**从根本上不会有文�
   - 保存用 `bbox_inches="tight", pad_inches=0.12`（`finalize_figure()` 已封装）。
   - 出图后按 100 dpi 逐张目检，发现任何遮挡立即重绘。
 - **对数轴一律用 `set_log_axis(ax, axis="x", ticks=None)`**（`assets/plot_style.py`）：内部强制主刻度 `ScalarFormatter()`、次刻度 `NullFormatter()`，关掉次刻度科学计数法文字，杜绝 `3×10¹ 4×10¹ 50` 叠字乱码；需要指定刻度时传 `ticks=[1, 10, 100, 1000]`。不要手写 `set_xscale("log")` 后放任默认刻度。
+- **时间序列 X 轴一律用 `set_date_axis(ax, max_ticks=6, fmt="%Y-%m")`**（`assets/plot_style.py`）：时间轴交给 `AutoDateLocator(maxticks=…)` + `DateFormatter`，标签自动旋转 30° 右对齐。18 个月的月度数据若不限制刻度，matplotlib 会排出 `2025-012025-032025-05` 糊成一团——这是时间轴最常见的交付事故。
+```python
+from plot_style import set_date_axis, finalize_figure
+set_date_axis(ax, max_ticks=6, fmt="%Y-%m")     # 日数据用 "%m-%d"，小时数据用 "%m-%d %H:%M"
+finalize_figure(fig, "figures/demand.pdf")      # 内部自动跑 check_tick_overlap
+```
+- **出图前自动做刻度碰撞检测**：`finalize_figure()` 默认调用 `check_tick_overlap(fig)`，逐个子图取 X 轴刻度标签的像素包围盒，相邻标签重叠就在 stderr 打 `[PLOT WARN] X-axis tick labels overlap in subplot ax0`。看到这条就必须回去加 `set_date_axis()` 或减少刻度，不许当成耳旁风交付。
+- **配色统一五色板，禁止单柱彩虹**：所有子图、单柱图、堆叠图一律取 `PALETTE`（深海蓝/青蓝/砖红/暖琥珀/石板灰），同一变量在不同图里保持同色。一张图里每根柱子换一个颜色（红黄蓝绿随意搭）是最典型的"学生作业感"，黑白打印还会糊成一片灰。
 - **子图顶部标注（如 `KW p=...`、显著性星号）前，必须先把 `ylim` 上界扩大 ≥15%** 再写文字，防止标注压线、压数据——直接调 `annotation_headroom(ax)`（`assets/plot_style.py`，fraction 小于 0.15 也按 0.15 兜底）。
 - **多面板图控高**：三面板 `figsize` 高度 6.0–6.5 英寸为宜。
 - **图号必须与正文引用逐一核对**：增删图后 grep"图 X"，确认编号连续。

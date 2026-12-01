@@ -24,6 +24,7 @@ Chinese labels, a consistent academic look, three layers of information
 """
 
 from pathlib import Path
+import sys
 
 import matplotlib
 from matplotlib import font_manager
@@ -204,7 +205,71 @@ def set_log_axis(ax, axis="x", ticks=None):
     return a
 
 
-def finalize_figure(fig, path, also_png=False, dpi=DPI, pad_inches=0.12, constrained=True):
+def set_date_axis(ax, max_ticks=6, fmt="%Y-%m", axis="x"):
+    """时间序列轴防叠字：固定最多 ``max_ticks`` 个刻度 + 统一日期格式。
+
+    matplotlib 默认按数据密度自动排日期刻度，18 个月的月度数据会排出
+    ``2025-012025-032025-05`` 这种糊成一团的标签。这里用
+    ``AutoDateLocator(maxticks=...)`` 限制数量、``DateFormatter`` 统一格式，
+    旋转 30° 并右对齐，标签不再互相压字。
+    """
+    from matplotlib.dates import AutoDateLocator, DateFormatter
+    target = ax.xaxis if axis == "x" else ax.yaxis
+    target.set_major_locator(AutoDateLocator(maxticks=max(2, max_ticks)))
+    target.set_major_formatter(DateFormatter(fmt))
+    if axis == "x":
+        for label in ax.get_xticklabels():
+            label.set_rotation(30)
+            label.set_ha("right")
+    return ax
+
+
+def check_tick_overlap(fig, warn=True):
+    """轻量刻度碰撞检测：相邻 X 轴刻度标签像素包围盒重叠即告警。
+
+    返回重叠子图的索引列表（从 0 起）。``finalize_figure`` 默认调用它，
+    出图前就把 ``2025-012025-03`` 这类叠字挡在交付之外。
+    """
+    try:
+        fig.canvas.draw()
+    except Exception:                     # 无渲染后端（如 headless Agg 异常）时跳过
+        return []
+    bad = []
+    renderer = getattr(fig.canvas, "get_renderer", lambda: None)()
+    for index, ax in enumerate(fig.axes):
+        labels = [item for item in ax.get_xticklabels() if item.get_text().strip()]
+        if len(labels) < 2:
+            continue
+        boxes = []
+        rotations = []
+        for label in labels:
+            try:
+                boxes.append(label.get_window_extent(renderer=renderer))
+            except Exception:
+                boxes = []
+                break
+            rotations.append(abs(label.get_rotation()) > 5)
+        if not boxes:
+            continue
+        # 斜放（如 30°/45°）的标签是阶梯错开的，包围盒在横向上重叠并不等于压字，
+        # 只有“都水平摆放还横向重叠”才是真的叠字。
+        ordered = sorted(zip(boxes, rotations), key=lambda pair: pair[0].x0)
+        for (left, left_slanted), (right, right_slanted) in zip(ordered, ordered[1:]):
+            if left_slanted and right_slanted:
+                continue
+            if right.x0 < left.x1 - 0.5:      # 允许半像素抗锯齿误差
+                bad.append(index)
+                break
+    if bad and warn:
+        detail = ", ".join(f"ax{i}" for i in bad)
+        print(f"[PLOT WARN] X-axis tick labels overlap in subplot {detail}: "
+              "时间轴用 set_date_axis(ax) 限制刻度数（建议 max_ticks=6），"
+              "或减少刻度/旋转标签。", file=sys.stderr)
+    return bad
+
+
+def finalize_figure(fig, path, also_png=False, dpi=DPI, pad_inches=0.12, constrained=True,
+                    check_overlap=True):
     """保存矢量 PDF（LaTeX 首选）；``also_png=True`` 时再出一张 300 DPI 预览图。"""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -213,6 +278,8 @@ def finalize_figure(fig, path, also_png=False, dpi=DPI, pad_inches=0.12, constra
             fig.set_layout_engine("constrained")
         except (AttributeError, ValueError):
             fig.tight_layout(pad=1.2)
+    if check_overlap:
+        check_tick_overlap(fig)
     fig.savefig(path, bbox_inches="tight", pad_inches=pad_inches)
     if also_png:
         fig.savefig(path.with_suffix(".png"), dpi=dpi, bbox_inches="tight",
