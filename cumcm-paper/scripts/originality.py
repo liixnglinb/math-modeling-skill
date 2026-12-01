@@ -41,13 +41,26 @@ def load_passages(path, include_appendix=False):
     suffix = path.suffix.lower()
     missing_text = []
     if suffix == ".pdf":
-        import pymupdf
-
         page_groups = []
-        with pymupdf.open(path) as document:
-            for number, page in enumerate(document, 1):
-                blocks = page.get_text("blocks", sort=True)
-                page_text = "\n\n".join(block[4].strip() for block in blocks if block[-1] == 0)
+        try:
+            import pymupdf
+            with pymupdf.open(path) as document:
+                for number, page in enumerate(document, 1):
+                    blocks = page.get_text("blocks", sort=True)
+                    page_text = "\n\n".join(block[4].strip() for block in blocks if block[-1] == 0)
+                    page_text = re.sub(r"(?m)^[ \t]*\d+[ \t]*$", "", page_text)
+                    if not any(char.isalnum() for char in page_text):
+                        missing_text.append(number)
+                    page_groups.append((f"p.{number}", prose_units(page_text)))
+        except ImportError:
+            # 没装 PyMuPDF 时退回 poppler：pdftotext 按 \f 分页，页码清理逻辑保持一致。
+            import subprocess
+            res = subprocess.run(["pdftotext", str(path), "-"],
+                                 capture_output=True, text=True, check=True)
+            raw_pages = res.stdout.split("\f")
+            if raw_pages and not raw_pages[-1].strip():
+                raw_pages = raw_pages[:-1]
+            for number, page_text in enumerate(raw_pages, 1):
                 page_text = re.sub(r"(?m)^[ \t]*\d+[ \t]*$", "", page_text)
                 if not any(char.isalnum() for char in page_text):
                     missing_text.append(number)

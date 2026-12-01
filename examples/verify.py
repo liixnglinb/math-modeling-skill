@@ -438,6 +438,89 @@ def test_dual_key_value_table():
     print("dual key-value table: ok")
 
 
+def test_cross_platform_fallbacks(isolated):
+    """无 PyMuPDF 走 poppler、直通 tex 的参考文献/表格识别、僵尸锁自动清理。"""
+    import importlib.util
+    from unittest import mock
+
+    def load(name):
+        spec = importlib.util.spec_from_file_location(f"{name}_probe", SCRIPTS / f"{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    class FakeRun:
+        def __init__(self, stdout, returncode=0):
+            self.stdout, self.returncode = stdout, returncode
+
+    def fake_run(command, **kwargs):
+        if Path(str(command[0])).name.startswith("pdftotext"):
+            return FakeRun("第一页正文段落。\n\f第二页正文段落。\n\f")
+        if Path(str(command[0])).name.startswith("pdfinfo"):
+            return FakeRun("Title: 测试稿\nAuthor: 张三\nPages: 2\n")
+        raise AssertionError(command)
+
+    fake_pdf = isolated / "fallback.pdf"
+    fake_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+    package = load("package")
+    originality = load("originality")
+    with mock.patch.dict("sys.modules", {"pymupdf": None}), \
+            mock.patch("subprocess.run", fake_run):
+        text, meta = package.pdf_text_and_meta(fake_pdf)
+        passages, missing = originality.load_passages(fake_pdf)
+    assert "第一页正文段落" in text and "第二页正文段落" in text, text
+    assert meta.get("author") == "张三" and meta.get("title") == "测试稿", meta
+    assert any("第一页正文段落" in item.text for item in passages), passages
+    assert {item.location.split(":")[0] for item in passages} >= {"p.1", "p.2"}, passages
+    assert not missing, missing
+
+    # 直通 tex：cumcmrefs / "\item[{[1]}]" 与 \begin{table}+\begin{tabular} 不该被误报。
+    consistency = load("consistency_check")
+    tex = "\n".join([
+        "\\section*{问题重述}",
+        "文献[1]支撑本节结论。",
+        "\\begin{table}[H]\\centering",
+        "\\begin{tabular}{cc}a & b \\\\\\hline\\end{tabular}",
+        "\\caption{参数}\\label{tab:params}\\end{table}",
+        "见\\ref{tab:params}。",
+        "\\section*{参考文献}",
+        "\\begin{cumcmrefs}",
+        "\\item[{[1]}] 张三. 数学建模. 2020.",
+        "\\end{cumcmrefs}",
+    ]) + "\n"
+    findings = consistency.check(None, tex)
+    bad = [item["type"] for item in findings
+           if item["type"] in {"citation_undefined", "figure_table_ref_range"}]
+    assert not bad, findings
+    tex_path = isolated / "fallback.tex"
+    tex_path.write_text(tex, encoding="utf-8")
+    out = cli(SCRIPTS / "consistency_check.py", tex_path)
+    assert "errors: 0" in out, out     # 位置参数传 .tex 自动走 tex 模式
+
+    # 僵尸锁：PID 999999 不存在，status 必须自动清锁后正常返回。
+    stale = isolated / "staleproj"
+    stale.mkdir()
+    (stale / "problem.md").write_text("# 问题\n\n## Q1 甲\n\n## Q2 乙\n\n## Q3 丙\n",
+                                      encoding="utf-8")
+    (stale / ".cumcm-workflow.lock").write_text("999999\n", encoding="utf-8")
+    output = cli(SCRIPTS / "workflow.py", "--root", stale, "init", "--mode", "training")
+    assert "Another command is using this project" not in output, output
+    assert not (stale / ".cumcm-workflow.lock").exists(), "僵尸锁应被自动清理"
+    assert (stale / "workflow-state.json").is_file(), output
+
+    # 版式/字体/渲染三处兜底必须留在文件里（精简 Linux 容器靠它们活）。
+    assets = EXAMPLES.parent / "cumcm-paper" / "assets"
+    lua = (assets / "layout_lualatex.tex").read_text(encoding="utf-8")
+    assert "providecommand{\\makecell}" in lua, "缺 makecell 时必须自带兜底宏"
+    plot = (assets / "plot_style.py").read_text(encoding="utf-8")
+    assert "folder.rglob(pattern)" in plot, "中文字体必须递归扫描子目录"
+    assert "Noto Sans CJK JP" in plot
+    render = (assets / "flowchart_templates" / "render_flowchart.py").read_text(encoding="utf-8")
+    assert "--no-sandbox" in render and "TimeoutExpired" in render
+    print("cross-platform fallbacks (poppler / tex refs / stale lock): ok")
+
+
 def test_heading_and_caption_style():
     """一级标题去冒号+1em 空格；图表题五号加粗居中；摘要逗号引导；假设 1. 2. 3. 编号。"""
     import importlib.util
@@ -829,6 +912,7 @@ def main():
         test_log_axis()
         test_figure_routing_assets()
         test_dual_key_value_table()
+        test_cross_platform_fallbacks(isolated)
         test_heading_and_caption_style()
         test_continued_footer()
         test_generic_citation_gate()

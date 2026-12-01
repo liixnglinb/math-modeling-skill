@@ -97,6 +97,36 @@ def text_list(value, label):
     return value
 
 
+def pid_alive(pid):
+    """判断 PID 是否还活着。
+
+    注意：Windows 上 ``os.kill(pid, 0)`` 不是“探测”，而是真的调用
+    ``TerminateProcess``（可能把别的进程杀掉），所以这里必须走 OpenProcess 查询。
+    """
+    if os.name == "nt":
+        import ctypes
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OSError):
+        return True   # 进程在但没权限探测，保守当作仍持有锁
+    return True
+
+
 class Project:
     def __init__(self, root):
         self.root = root.resolve()
@@ -132,16 +162,36 @@ class Project:
     @contextmanager
     def lock(self):
         path = self.path(".cumcm-workflow.lock")
-        try:
-            handle = path.open("x", encoding="utf-8")
-        except FileExistsError as exc:
-            raise ValueError("Another command is using this project; see .cumcm-workflow.lock") from exc
+        for _ in range(2):
+            try:
+                handle = path.open("x", encoding="utf-8")
+                break
+            except FileExistsError as exc:
+                stale = self._lock_is_stale(path)
+                if not stale:
+                    raise ValueError(
+                        "Another command is using this project; see .cumcm-workflow.lock") from exc
+                # 上一次 run 被超时/异常打断留下的僵尸锁：删掉重试一次。
+                path.unlink(missing_ok=True)
+        else:
+            raise ValueError("Another command is using this project; see .cumcm-workflow.lock")
         try:
             with handle:
                 handle.write(f"{os.getpid()}\n")
             yield
         finally:
-            path.unlink()
+            path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _lock_is_stale(path):
+        """锁里的 PID 已不存在 = 僵尸锁；读不出内容也当作僵尸锁放过。"""
+        try:
+            pid = int(path.read_text(encoding="utf-8").strip() or 0)
+        except (OSError, ValueError):
+            return True
+        if pid <= 0:
+            return True
+        return not pid_alive(pid)
 
     def question_ids(self):
         # 快跑模式只有 model_plan.md（旧项目可能还叫 brief.md），小问清单合在里面。

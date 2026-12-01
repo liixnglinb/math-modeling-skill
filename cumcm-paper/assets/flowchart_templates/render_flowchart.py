@@ -54,7 +54,7 @@ def find_browser(explicit=None):
     raise SystemExit("找不到无头浏览器：装 Edge/Chrome，或用 --browser / CUMCM_BROWSER 指定路径")
 
 
-def render(html, out, scale=2, browser=None):
+def render(html, out, scale=2, browser=None, timeout=None):
     html = Path(html).resolve()
     out = Path(out).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -66,13 +66,25 @@ def render(html, out, scale=2, browser=None):
     common = [exe, "--headless=new", "--disable-gpu", "--hide-scrollbars",
               "--no-first-run", "--no-default-browser-check",
               f"--force-device-scale-factor={scale}"]
+    # Linux 容器里 root 跑 Chromium 必须关沙箱、并把 /dev/shm 换成磁盘临时目录，
+    # 否则会静默卡到超时（表现为“渲染失败”但其实什么都没输出）。
+    if sys.platform.startswith("linux"):
+        common += ["--no-sandbox", "--disable-dev-shm-usage"]
+    if timeout is None:
+        timeout = 45 if sys.platform.startswith("linux") else 120
     if out.suffix.lower() == ".pdf":
         command = common + [f"--print-to-pdf={out}", "--no-pdf-header-footer",
                             f"--window-size={width},{height}", html.as_uri()]
     else:
         command = common + [f"--screenshot={out}", f"--window-size={width},{height}",
                             html.as_uri()]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(
+            f"渲染超时（{timeout}s）：{exe}\n"
+            "Linux 容器里常见原因是无头浏览器缺 --no-sandbox / 沙箱受限；"
+            "可先用 AI 生图出亮点图，或改用 assets/flowchart_templates/flowchart_tikz.tex 兜底。")
     if not out.is_file():
         raise SystemExit("渲染失败：\n" + (result.stderr or result.stdout or "")[-1500:])
     return out

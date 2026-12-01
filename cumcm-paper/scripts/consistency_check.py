@@ -90,6 +90,13 @@ def tex_references(text):
         keys[item.group(2)] = number
         if item.group(1):
             explicit.append(number)
+    if not entries:
+        # 直通 tex 可能用 cumcmrefs（\item[{[1]}] 内容）或纯文本“[1] 内容”排参考文献，
+        # 不认这两种写法会把整篇引用误报成 citation_undefined。
+        alt = re.compile(r"(?:\\item\s*\[\s*\{?\[(\d+)\]\}?\s*\]|^\s*\[(\d+)\]\s+)(.*)$", re.M)
+        for item in alt.finditer(section):
+            number = int(item.group(1) or item.group(2))
+            entries[number] = item.group(3).strip()[:120]
     return text[:match.start()], entries, {"keys": keys, "explicit": explicit}
 
 
@@ -290,7 +297,11 @@ def figure_table_check(markdown, tex):
     for kind, number in re.findall(r"(图|表)\s*(\d+)", body):
         refs[kind].add(int(number))
     if tex:
-        counts = {"表": len(re.findall(r"\\begin\{longtable\}|\\begin\{tabularx\}", tex)),
+        # 直通 tex 可能是 \begin{table}+\begin{tabular}，也可能只有 longtable / tabularx；
+        # 取两组计数的较大值，既认得齐全也不会把嵌套的两层重复计数。
+        table_floats = len(re.findall(r"\\begin\{table\}|\\begin\{longtable\}", tex))
+        table_envs = len(re.findall(r"\\begin\{tabularx\}", tex))
+        counts = {"表": max(table_floats, table_envs),
                   "图": len(re.findall(r"\\includegraphics", tex))}
     else:
         counts = {"表": len(re.findall(r"^\s*表\s*\d+", body, re.M)),
@@ -341,8 +352,12 @@ def main():
     parser.add_argument("--strict", action="store_true", help="任何提示都返回非零；默认仅术语别名报错")
     args = parser.parse_args()
     try:
-        markdown = args.markdown.read_text(encoding="utf-8-sig") if args.markdown else None
-        tex = args.tex.read_text(encoding="utf-8-sig") if args.tex else None
+        markdown_path, tex_path = args.markdown, args.tex
+        # 位置参数直接传 build/paper.tex 时自动按 tex 模式走，避免误走 Markdown 分支。
+        if markdown_path is not None and tex_path is None and markdown_path.suffix.lower() == ".tex":
+            markdown_path, tex_path = None, markdown_path
+        markdown = markdown_path.read_text(encoding="utf-8-sig") if markdown_path else None
+        tex = tex_path.read_text(encoding="utf-8-sig") if tex_path else None
         findings = check(markdown, tex, args.glossary, args.symbols, args.assumptions,
                          args.min_symbol_count)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:

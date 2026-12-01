@@ -33,7 +33,8 @@ import matplotlib.pyplot as plt
 CJK_FONTS = (
     "Microsoft YaHei", "SimHei", "DengXian", "SimSun",        # Windows
     "PingFang SC", "Hiragino Sans GB", "STHeiti",              # macOS
-    "Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Zen Hei",  # Linux
+    "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Serif CJK SC",  # Linux (Noto)
+    "Source Han Sans SC", "WenQuanYi Zen Hei",                 # Linux (其他发行版)
 )
 
 # 学术低饱和高对比 5 色板：深海蓝 / 青蓝 / 砖红 / 暖琥珀 / 石板灰。
@@ -59,7 +60,9 @@ def register_cjk_fonts():
         if not folder.is_dir():
             continue
         for pattern in ("*.ttf", "*.ttc", "*.otf"):
-            for path in folder.glob(pattern):
+            # 必须递归：Linux 的 Noto CJK 在 /usr/share/fonts/opentype/noto/ 这类子目录里，
+            # 非递归 glob 一个都扫不到，matplotlib 会退回 DejaVu Sans 满屏缺字。
+            for path in folder.rglob(pattern):
                 try:
                     font_manager.fontManager.addfont(str(path))
                 except (OSError, RuntimeError):

@@ -13,7 +13,7 @@
 \usepackage{array}
 \usepackage{etoolbox}
 \IfFileExists{needspace.sty}{\usepackage{needspace}}{}
-\IfFileExists{makecell.sty}{\usepackage{makecell}}{}
+\IfFileExists{makecell.sty}{\usepackage{makecell}}{\providecommand{\makecell}[2][c]{\begin{tabular}{@{}#1@{}}#2\end{tabular}}}
 
 % --- 中文断行与字体 ---------------------------------------------------------
 % xelatex 走 xeCJK，lualatex 走 luatexja（xeCJK 在 LuaTeX 下会直接报错）。

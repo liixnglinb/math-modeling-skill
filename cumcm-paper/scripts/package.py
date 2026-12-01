@@ -88,11 +88,32 @@ def scan_text(text, identity):
 
 
 def pdf_text_and_meta(path):
-    import pymupdf
-    with pymupdf.open(path) as doc:
-        text = "\n".join(page.get_text() for page in doc)
-        meta = {k: v for k, v in (doc.metadata or {}).items() if v}
-    return text, meta
+    """读 PDF 正文与元数据：优先 PyMuPDF，没装时退回 poppler 的 pdftotext/pdfinfo。"""
+    try:
+        import pymupdf
+        with pymupdf.open(path) as doc:
+            text = "\n".join(page.get_text() for page in doc)
+            meta = {k: v for k, v in (doc.metadata or {}).items() if v}
+        return text, meta
+    except ImportError:
+        import subprocess
+        text_res = subprocess.run(
+            ["pdftotext", str(path), "-"], capture_output=True, text=True, check=False)
+        text = text_res.stdout if text_res.returncode == 0 else ""
+        info_res = subprocess.run(
+            ["pdfinfo", str(path)], capture_output=True, text=True, check=False)
+        meta = {}
+        if info_res.returncode == 0:
+            for line in info_res.stdout.splitlines():
+                if ":" not in line:
+                    continue
+                key, value = line.split(":", 1)
+                key = key.strip().lower()
+                value = value.strip()
+                if value and key in {"title", "author", "subject", "keywords",
+                                     "creator", "producer"}:
+                    meta[key] = value
+        return text, meta
 
 
 def excluded_rel(rel):

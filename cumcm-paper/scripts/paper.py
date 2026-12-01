@@ -733,7 +733,10 @@ def format_references(tex_text):
     if end < 0:
         return tex_text
     body = tex_text[start:end]
-    if "\\bibitem" in body or "\\begin{thebibliography}" in body:
+    # 直通 tex 模式可能已经手写了 cumcmrefs / list：再包一层会触发
+    # “Something's wrong--perhaps a missing \item”，见到任何既有列表环境就原样放过。
+    if any(tok in body for tok in ("\\bibitem", "\\begin{thebibliography}",
+                                   "\\begin{cumcmrefs}", "\\begin{list}")):
         return tex_text
     body = body.replace("\\begingroup\\small", "").replace("\\endgroup", "")
     # pandoc 把方括号转义成 {[}1{]}；两种写法都认。条目无论空行分隔还是连写，
