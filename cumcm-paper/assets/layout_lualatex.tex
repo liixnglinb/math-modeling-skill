@@ -13,7 +13,16 @@
 \usepackage{array}
 \usepackage{etoolbox}
 \IfFileExists{needspace.sty}{\usepackage{needspace}}{}
-\IfFileExists{makecell.sty}{\usepackage{makecell}}{\providecommand{\makecell}[2][c]{\begin{tabular}{@{}#1@{}}#2\end{tabular}}}
+% makecell 兜底：必须先在顶层置位再分支。若把 \providecommand{\makecell}[2][c]{…}
+% 直接写进 \IfFileExists 的假分支，TeX 会把 #1/#2 当宏参数读进 \reserved@a，
+% 报 “Illegal parameter number in definition of \reserved@a”，缺这个宏包的镜像直接崩。
+\newif\ifcumcmMakecell
+\IfFileExists{makecell.sty}{\cumcmMakecelltrue}{}
+\ifcumcmMakecell
+  \usepackage{makecell}
+\else
+  \providecommand{\makecell}[2][c]{\begin{tabular}{@{}#1@{}}#2\end{tabular}}
+\fi
 
 % --- 中文断行与字体 ---------------------------------------------------------
 % xelatex 走 xeCJK，lualatex 走 luatexja（xeCJK 在 LuaTeX 下会直接报错）。

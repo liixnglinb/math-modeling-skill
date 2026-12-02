@@ -231,14 +231,118 @@ def bind_paper(source, manifest):
     return expand_claims(text, manifest)
 
 
+NOTO_SERIF = "Noto Serif CJK SC"
+NOTO_SANS = "Noto Sans CJK SC"
+NOTO_MONO = "Noto Sans Mono CJK SC"
+_FONT_CACHE = {}
+
+
+def _fc_families():
+    """fontconfig 的字体家族名清单（Linux/部分 mac）；没有 fc-list 就返回空串。"""
+    if "families" not in _FONT_CACHE:
+        text = ""
+        if shutil.which("fc-list"):
+            try:
+                result = subprocess.run(["fc-list", ":", "family"], capture_output=True,
+                                        text=True, encoding="utf-8", errors="replace",
+                                        timeout=20)
+                text = result.stdout or ""
+            except (OSError, subprocess.SubprocessError):
+                text = ""
+        _FONT_CACHE["families"] = text
+    return _FONT_CACHE["families"]
+
+
+def has_font_family(name):
+    """按家族名探测字体是否可用：先看 fontconfig，再退回常见字体目录。"""
+    if not name:
+        return False
+    families = _fc_families()
+    if families and name.lower() in families.lower():
+        return True
+    # 没有 fontconfig（Windows / 精简镜像）时按文件名粗探，避免漏判。
+    return any(path.exists() for path in (
+        Path("C:/Windows/Fonts") / (name.replace(" ", "") + ".ttf"),
+        Path("/usr/share/fonts/opentype/noto") / (name + ".otf"),
+        Path("/System/Library/Fonts") / (name + ".ttc"),
+    ))
+
+
 def cjk_fontset():
-    """中文正文字体集：优先用系统宋体/黑体（与 Word 出稿的国赛论文观感一致），
-    没有就退回 fandol（笔画偏粗，只在无系统中文字体时兜底）。"""
+    """中文正文字体集。
+
+    Windows 用系统宋体/黑体（与 Word 出稿的国赛论文观感一致），mac 用 Songti；
+    Linux 优先思源（Noto CJK）——ctex 的 windows/mac/fandol 字体集都不保证机器上
+    装了思源，所以探测到思源时返回 "none"（让 ctex 不预置字体），再由
+    `write_cjk_header()` 显式配置思源宋体/黑体，这样 xelatex 才会把完整 ToUnicode
+    CMap 内嵌进 PDF，中文可复制、可全文检索；没有思源再退回 fandol。
+    """
     if Path("C:/Windows/Fonts/simsun.ttc").exists():
         return "windows"
     if Path("/System/Library/Fonts/Supplemental/Songti.ttc").exists():
         return "mac"
+    if has_font_family(NOTO_SERIF):
+        return "none"
     return "fandol"
+
+
+def cjk_header_lines():
+    """fontset=none 时要注入的思源字体配置（纯函数，便于测试）。"""
+    serif = NOTO_SERIF if has_font_family(NOTO_SERIF) else ""
+    sans = NOTO_SANS if has_font_family(NOTO_SANS) else ""
+    mono = NOTO_MONO if has_font_family(NOTO_MONO) else ""
+    if not serif:
+        return []
+    sans = sans or serif
+    lines = [
+        "% 由 paper.py 自动生成：ctex fontset=none，显式配置思源 CJK 字体。",
+        "% 目的：让 xelatex 内嵌完整 ToUnicode CMap，PDF 中文可复制、可检索。",
+        "\\setCJKmainfont[AutoFakeBold=2.2]{" + serif + "}",
+        "\\setCJKsansfont[AutoFakeBold=2.2]{" + sans + "}",
+    ]
+    if mono:
+        lines.append("\\setCJKmonofont{" + mono + "}")
+    # layout.tex 用 \songti / \heiti 以及 song/hei 字族（标题、摘要、图表题），
+    # fontset=none 下这些都没有预置，必须显式定义，否则标题一编译就报字族未定义。
+    lines += [
+        "\\setCJKfamilyfont{song}[AutoFakeBold=2.2]{" + serif + "}",
+        "\\setCJKfamilyfont{hei}[AutoFakeBold=2.2]{" + sans + "}",
+        "\\def\\songti{\\CJKfamily{song}}",
+        "\\def\\heiti{\\CJKfamily{hei}}",
+        "\\def\\fangsong{\\CJKfamily{song}}",
+        "\\def\\kaishu{\\CJKfamily{song}}",
+    ]
+    return lines
+
+
+def write_cjk_header(workdir):
+    """把思源字体配置写成头文件交给 pandoc -H；无思源时返回 None。"""
+    lines = cjk_header_lines()
+    if not lines:
+        return None
+    path = Path(workdir) / "cumcm-cjk-fonts.tex"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+_PANDOC_HELP = {}
+
+
+def pandoc_highlight_args():
+    """高亮开关的写法随 pandoc 版本变：2.x 起 `--syntax-highlighting=none`，
+    更老的只有 `--no-highlight`。探测 `pandoc --help` 后择一，避免老版本直接
+    报 “unknown option” 让整条编译链断在第一步。"""
+    if "args" not in _PANDOC_HELP:
+        text = ""
+        try:
+            result = subprocess.run(["pandoc", "--help"], capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=30)
+            text = (result.stdout or "") + (result.stderr or "")
+        except (OSError, subprocess.SubprocessError):
+            text = ""
+        _PANDOC_HELP["args"] = (["--syntax-highlighting=none"]
+                                if "--syntax-highlighting" in text else ["--no-highlight"])
+    return list(_PANDOC_HELP["args"])
 
 
 def detect_toolchain():
@@ -717,8 +821,12 @@ def annotate_tex(tex_text):
                       r"\\extracolsep\{\\fill\}\}([lcr]+)@\{\}\}")
 
     def center_columns(match):
+        # 表内默认居中（国赛观感）；但源稿写了混合对齐（如符号表 |:---:|:---|:---:|）
+        # 就是作者明确要对齐，照搬 l/c/r，别把“符号意义”列也强行居中。
+        spec_text = match.group(1)
+        columns = spec_text if len(set(spec_text)) > 1 else "c" * len(spec_text)
         return ("\\begin{longtable}[]{@{\\hspace{1.2em}\\extracolsep{\\fill}}" +
-                "c" * len(match.group(1)) + "@{\\hspace{1.2em}}}")
+                columns + "@{\\hspace{1.2em}}}")
 
     return continued_footer(dualize_key_value_tables(
         spec.sub(center_columns, tex_text)))
@@ -811,13 +919,13 @@ def continued_footer(tex_text):
     下一页的 \\endhead 保留顶线 + 重复表头 + 中线（pandoc 已提供）。
     """
     spec = re.compile(r"\\begin\{longtable\}\[\]\{@\{\\hspace\{1\.2em\}"
-                      r"\\extracolsep\{\\fill\}\}([c|]+)@\{\\hspace\{1\.2em\}\}\}")
+                      r"\\extracolsep\{\\fill\}\}([lcr|]+)@\{\\hspace\{1\.2em\}\}\}")
     pattern = re.compile(r"\\bottomrule\\noalign\{\}(\s*)\\endlastfoot")
     pieces, last = [], 0
     for match in pattern.finditer(tex_text):
         columns = spec.findall(tex_text[:match.start()])
-        # 列数按列声明里的 c 个数算（两列对偶表多一段 ||，不能直接取长度）。
-        n = columns[-1].count("c") if columns else 1
+        # 列数按列声明里的 l/c/r 个数算（两列对偶表多一段 ||，混合对齐也不能少数一列）。
+        n = len(re.findall(r"[lcr]", columns[-1])) if columns else 1
         ws = match.group(1)
         pieces.append(tex_text[last:match.start()])
         pieces.append("\\bottomrule\\noalign{}" + ws +
@@ -916,11 +1024,17 @@ def normalize_keywords(tex_text):
 
 def pandoc_to_tex(markdown, tex, workdir, ctex):
     command = ["pandoc", str(markdown), "-s", "-f", "markdown-smart", "-t", "latex",
-               "-V", "papersize=a4", "-V", "geometry:margin=2.5cm", "-V", "date=",
-               "--syntax-highlighting=none"]
+               "-V", "papersize=a4", "-V", "geometry:margin=2.5cm", "-V", "date="]
+    command += pandoc_highlight_args()
     if ctex:
+        fontset = cjk_fontset()
         command += ["-V", "documentclass=ctexart", "-V", "classoption=zihao=-4",
-                    "-V", "classoption=fontset=" + cjk_fontset(), "-H", str(LAYOUT)]
+                    "-V", "classoption=fontset=" + fontset, "-H", str(LAYOUT)]
+        if fontset == "none":
+            # 思源模式：ctex 不预置字体，显式配置宋体/黑体，顺带补齐 song/hei 字族。
+            header = write_cjk_header(workdir)
+            if header is not None:
+                command += ["-H", str(header)]
     else:
         command += ["-V", "documentclass=article", "-V", "classoption=12pt",
                     "-V", "lang=zh-CN", "-H", str(LAYOUT_FALLBACK)]

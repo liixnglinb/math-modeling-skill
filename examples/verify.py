@@ -255,6 +255,103 @@ def test_assumption_format():
     print("assumption format (lead paragraph + rationale paragraph): ok")
 
 
+def test_cross_platform_fonts_and_pandoc():
+    """跨平台兜底：pandoc 高亮开关随版本、Linux 走思源 fontset=none、makecell 兜底安全。"""
+    import importlib.util
+    root = SCRIPTS.parent
+    spec = importlib.util.spec_from_file_location("paper_xp", SCRIPTS / "paper.py")
+    paper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(paper)
+
+    # 1) 高亮开关探测：新版 pandoc 用 --syntax-highlighting=none，老版回退 --no-highlight。
+    class _Result:
+        def __init__(self, text):
+            self.stdout, self.stderr = text, ""
+
+    real_run = paper.subprocess.run
+    try:
+        paper._PANDOC_HELP.clear()
+        paper.subprocess.run = lambda *a, **k: _Result("  --syntax-highlighting=STYLE\n")
+        assert paper.pandoc_highlight_args() == ["--syntax-highlighting=none"]
+        paper._PANDOC_HELP.clear()
+        paper.subprocess.run = lambda *a, **k: _Result("  --no-highlight  disable highlighting\n")
+        assert paper.pandoc_highlight_args() == ["--no-highlight"], "老版 pandoc 必须回退 --no-highlight"
+        paper._PANDOC_HELP.clear()
+        paper.subprocess.run = lambda *a, **k: _Result("")
+        assert paper.pandoc_highlight_args() == ["--no-highlight"], "探测失败也不能用新参数"
+    finally:
+        paper.subprocess.run = real_run
+        paper._PANDOC_HELP.clear()
+    assert paper.pandoc_highlight_args() in (["--syntax-highlighting=none"], ["--no-highlight"])
+
+    # 2) Linux 思源模式：有 Noto 返回 none，并给出显式字体配置；没有则退回 fandol。
+    class _NoFontFile:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def exists(self):
+            return False
+
+    real_path, real_has = paper.Path, paper.has_font_family
+    try:
+        paper.Path = _NoFontFile
+        paper.has_font_family = lambda name: name == paper.NOTO_SERIF
+        assert paper.cjk_fontset() == "none", "Linux 探测到思源应走 fontset=none"
+        lines = "\n".join(paper.cjk_header_lines())
+        assert "\\setCJKmainfont[AutoFakeBold=2.2]{Noto Serif CJK SC}" in lines
+        assert "\\setCJKsansfont[AutoFakeBold=2.2]{Noto Serif CJK SC}" in lines, "缺黑体时退回宋体"
+        assert "\\setCJKfamilyfont{song}" in lines and "\\setCJKfamilyfont{hei}" in lines
+        assert "\\def\\heiti" in lines and "\\def\\songti" in lines, "fontset=none 下必须补字族命令"
+        paper.has_font_family = lambda name: False
+        assert paper.cjk_fontset() == "fandol", "没有思源必须退回 fandol"
+        assert paper.cjk_header_lines() == []
+    finally:
+        paper.Path, paper.has_font_family = real_path, real_has
+
+    # 3) makecell 兜底不能再把 #1/#2 写进 \IfFileExists 的假分支（会 Illegal parameter number）。
+    for name in ("layout.tex", "layout_lualatex.tex"):
+        layout = (root / "assets" / name).read_text(encoding="utf-8")
+        assert "\\newif\\ifcumcmMakecell" in layout, name
+        assert "\\ifcumcmMakecell" in layout and "\\fi" in layout, name
+        assert not re.search(r"\\IfFileExists\{makecell\.sty\}\{[^\n]*\}\{\\providecommand", layout), \
+            (name, "#1/#2 不能出现在 \\IfFileExists 的参数里")
+        assert "\\providecommand{\\makecell}[2][c]" in layout, name
+
+    # 4) 两个 layout 的题目行都要加粗（黑体 + \bfseries），否则两边封面观感不一致。
+    layout = (root / "assets" / "layout.tex").read_text(encoding="utf-8")
+    assert re.search(r"\\heiti\\zihao\{3\}\\bfseries\\@title", layout), "ctex 版题目行缺 \\bfseries"
+    fallback = (root / "assets" / "layout_lualatex.tex").read_text(encoding="utf-8")
+    assert re.search(r"\\heiti\\bfseries\\@title", fallback)
+    print("cross-platform fonts / pandoc highlight / makecell fallback: ok")
+
+
+def test_symbol_table_alignment():
+    """符号表：混合对齐（|:---:|:---|:---:|）要保留为 clc，全同对齐仍统一居中。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paper_sym2", SCRIPTS / "paper.py")
+    paper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(paper)
+    mixed = ("\\section{符号说明}\n\\begin{longtable}[]{@{}clc@{}}\n"
+             "\\toprule\\noalign{}\n符号 & 意义 & 单位\\\\\n\\midrule\\endhead\n"
+             "$x$ & 决策 & — \\\\\n\\bottomrule\\noalign{}\\endlastfoot\n\\end{longtable}\n\\clearpage\n")
+    out = paper.annotate_tex(mixed)
+    assert "@{\\hspace{1.2em}\\extracolsep{\\fill}}clc@{\\hspace{1.2em}}" in out, out
+    same = "\\begin{longtable}[]{@{}lll@{}}\n甲 & 乙 & 丙\\\\\n\\end{longtable}\n\\clearpage\n"
+    assert "@{\\hspace{1.2em}\\extracolsep{\\fill}}ccc@{\\hspace{1.2em}}" in paper.annotate_tex(same)
+    # 跨页“续下页”的列数要按 l/c/r 总数算，混合对齐不能少算一列。
+    long = ("\\begin{longtable}[]{@{\\hspace{1.2em}\\extracolsep{\\fill}}clc@{\\hspace{1.2em}}}\n"
+            "\\toprule\\noalign{}\n符号 & 意义 & 单位\\\\\n\\midrule\\endhead\n"
+            "$x$ & 决策 & — \\\\\n\\bottomrule\\noalign{}\n\\endlastfoot\n\\end{longtable}\n")
+    assert "\\multicolumn{3}{r}" in paper.continued_footer(long), paper.continued_footer(long)
+    # 模板与文档口径：对齐行、无量纲破折号。
+    template = (SCRIPTS.parent / "assets" / "paper-template.md").read_text(encoding="utf-8")
+    assert "|:---:|:---|:---:|" in template
+    assert "| $x_t$ | 第 $t$ 时段决策变量 | — |" in template, "无量纲示例必须填 —"
+    writing = (SCRIPTS.parent / "references" / "writing.md").read_text(encoding="utf-8")
+    assert "|:---:|:---|:---:|" in writing
+    print("symbol table alignment (center / left / center): ok")
+
+
 def test_quality_gate(isolated):
     """内容门禁四条：空话无数字、连续公式墙、图表缺解读、问题分析带公式。"""
     import importlib.util
@@ -1141,6 +1238,8 @@ def main():
         test_typesetting_spec()
         test_question_lead_formats()
         test_assumption_format()
+        test_cross_platform_fonts_and_pandoc()
+        test_symbol_table_alignment()
         test_layout_audit(isolated)
         test_quality_gate(isolated)
         test_consistency_check(isolated)
@@ -1171,7 +1270,8 @@ def main():
     print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
           "quote pairing, caption syntax, figure/table range, bib/abstract purity, appendix numbering, "
           "AI statement/reference typography, "
-          "log-axis formatter, figure routing assets, question lead formats, assumption format, heading/caption style, "
+          "log-axis formatter, figure routing assets, question lead formats, assumption format, "
+          "cross-platform fonts/pandoc-highlight, symbol-table alignment, heading/caption style, "
           "continued-table footer, generic-citation gate, "
           "handwritten-number filter, heading parity, lualatex probe/fallback, flowchart backend, "
           "engine fallback, package whitelist/minimal-zip and AI-disclosure whitelist verified.")

@@ -13,7 +13,7 @@ python scripts/env_check.py          # 列出每项依赖状态及修复方法
 python scripts/env_check.py --json   # 供 Agent 读取的结构化结果
 ```
 
-需要 Python 3.10+、`PyMuPDF`、Pandoc 与一个 LaTeX 引擎（XeLaTeX 首选，LuaLaTeX 可替代；中文正文字体优先用系统宋体/黑体，否则退回 Fandol，见 writing.md 排版细则）。脚本会实际试编译一份中文文档来确认中文可用，而不只是检查命令存在。求解代码的额外依赖（如 numpy/scipy/matplotlib）按项目需要单独安装。
+需要 Python 3.10+、`PyMuPDF`、Pandoc 与一个 LaTeX 引擎（XeLaTeX 首选，LuaLaTeX 可替代；中文正文字体优先用系统宋体/黑体，Linux 上优先思源 Noto Serif/Sans CJK SC 并以 `fontset=none` 显式配置，都没有才退回 Fandol，见 writing.md 排版细则）。**Pandoc 2.x 与更老版本的高亮开关不同**（`--syntax-highlighting=none` / `--no-highlight`），`paper.py` 会先探测 `pandoc --help` 再择一，云端容器里的老版 Pandoc 也不会因未知参数中断。脚本会实际试编译一份中文文档来确认中文可用，而不只是检查命令存在。求解代码的额外依赖（如 numpy/scipy/matplotlib）按项目需要单独安装。
 
 **工具链是一串回退，不是一道门。** 任何一环缺了都先走下一条，只有全部不可用才退回"只交付 Markdown 源稿并记录限制"：
 

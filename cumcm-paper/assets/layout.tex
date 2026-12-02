@@ -6,7 +6,15 @@
 \usepackage{indentfirst}
 \usepackage{etoolbox}
 \usepackage{needspace}
-\IfFileExists{makecell.sty}{\usepackage{makecell}}{}
+% makecell 兜底：置位与定义分开写（若把它塞进 \IfFileExists 的假分支，TeX 会把
+% #1/#2 读进 \reserved@a 报 Illegal parameter number），保证精简镜像不会因此崩。
+\newif\ifcumcmMakecell
+\IfFileExists{makecell.sty}{\cumcmMakecelltrue}{}
+\ifcumcmMakecell
+  \usepackage{makecell}
+\else
+  \providecommand{\makecell}[2][c]{\begin{tabular}{@{}#1@{}}#2\end{tabular}}
+\fi
 \floatplacement{figure}{H}
 \floatplacement{table}{H}
 % pandoc 默认 \setcounter{secnumdepth}{-\maxdimen} 关掉编号；国赛稿必须自动编号。
@@ -31,8 +39,8 @@
 \captionsetup{font={small,rm,bf},labelsep=quad,singlelinecheck=true,skip=6pt}
 \captionsetup[table]{position=above}
 
-% 2.5) 有序列表（假设条目 1. 2. 3.）：编号首行缩进 2 字符，与正文缩进对齐；
-%      精简镜像缺 enumitem 时退回默认列表，不硬依赖。
+% 2.5) 有序列表（正文少量分条列举，假设条目已改“假设一：”两段式，不再走列表）：
+%      编号首行缩进 2 字符，与正文缩进对齐；精简镜像缺 enumitem 时退回默认列表，不硬依赖。
 \IfFileExists{enumitem.sty}{\usepackage{enumitem}%
   \setlist[enumerate,1]{labelindent=2\ccwd,leftmargin=*,labelsep=0.5em,topsep=0pt,itemsep=0pt,parsep=0pt}}{}
 
@@ -111,7 +119,7 @@
 \renewcommand{\maketitle}{%
   \newpage\thispagestyle{empty}%
   \vspace*{-1.78em}%
-  {\centering{\heiti\zihao{3}\@title\par}}}
+  {\centering{\heiti\zihao{3}\bfseries\@title\par}}}
 \makeatother
 
 % 摘要标题：黑体三号 16pt 加粗居中，字间空一格，段前、段后各 1 行；
