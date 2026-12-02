@@ -156,6 +156,55 @@ def test_typesetting_spec():
     print("typesetting spec (single spacing / 14pt headings / 3-col symbols / 20 pages): ok")
 
 
+def test_question_lead_formats():
+    """三处小问引导格式各归其位：摘要“针对问题一，”、重述“**问题一**　”、分析“**问题一：短语**　”。"""
+    import importlib.util
+    root = SCRIPTS.parent
+    template = (root / "assets" / "paper-template.md").read_text(encoding="utf-8")
+    writing = (root / "references" / "writing.md").read_text(encoding="utf-8")
+    skill = (root / "SKILL.md").read_text(encoding="utf-8")
+    # 问题分析的标准示例：中文数字 + 中文冒号 + 主题短语 + 全角空格，三处文档都要有。
+    lead = "**问题一：确定性条件下的最优购电策略**\u3000"
+    for name, text in (("paper-template.md", template), ("writing.md", writing), ("SKILL.md", skill)):
+        assert lead in text, (name, "问题分析引导词必须“问题一：主题短语”+ 全角空格")
+        assert "**问题一**\u3000" in text, (name, "问题重述引导词必须“问题一”+ 全角空格")
+    # 对照表三条口径必须落在 SKILL.md，防止摘要/重述/分析互相串格式。
+    for token in ("**针对问题一，**", "**问题一：核心主题短语**", "小问段首引导格式"):
+        assert token in skill, token
+    # 问题分析段末不许挂标点（“问题一：短语：”“问题一：短语，”都是错的）。
+    for name, text in (("paper-template.md", template), ("writing.md", writing), ("SKILL.md", skill)):
+        assert "**问题一：确定性条件下的最优购电策略：**" not in text, name
+        assert "**问题一：**" not in text, name
+    # 模板问题分析章不许退回（1）/“对于问题 1，”这类旧写法（注释里的禁令说明先剔掉）。
+    import re as _re
+    analysis = _re.sub(r"<!--.*?-->", "", template.split("# 问题分析", 1)[1].split("# 模型的假设", 1)[0],
+                       flags=_re.S)
+    for bad in ("（1）", "对于问题 1，", "1. "):
+        assert bad not in analysis, ("模板问题分析", bad)
+    assert "2.1" not in analysis and "2.2" not in analysis, "问题分析不许做成二级标题"
+    # 行为验证：pandoc 出的 \textbf{问题一：…} 必须被换成黑体加粗（宋体加粗不够）。
+    spec = importlib.util.spec_from_file_location("paper_lead", SCRIPTS / "paper.py")
+    paper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(paper)
+    tex = "\\section{问题分析}\n\n\\textbf{问题一：确定性条件下的最优购电策略}\u3000负载已知。\n"
+    assert "{\\heiti\\bfseries 问题一：确定性条件下的最优购电策略}" in paper.annotate_tex(tex)
+    good = paper.annotate_tex(tex)
+    assert "analysis_question_numbering" not in {w["type"] for w in paper.layout_warnings(good, "")}
+    for bad_lead in ("\\textbf{对于问题 1，建立优化模型。}", "\\textbf{（1）建立优化模型。}",
+                     "\\textbf{问题 1：建立优化模型。}", "\\textbf{问题一}\u3000只有引导词没主题短语。"):
+        broken = "\\section{问题分析}\n\n" + bad_lead + "\n\\clearpage\n"
+        types = {w["type"] for w in paper.layout_warnings(paper.annotate_tex(broken), "")}
+        assert types & {"analysis_question_numbering", "analysis_question_lead_format"}, (bad_lead, types)
+    punct = "\\section{问题分析}\n\n\\textbf{问题一：确定性条件下的最优购电策略，}负载已知。\n\\clearpage\n"
+    types = {w["type"] for w in paper.layout_warnings(paper.annotate_tex(punct), "")}
+    assert "analysis_lead_punctuation" in types, types
+    # 黑体字族必须有 AutoFakeBold，否则 SimHei 无粗体字重，“加粗”肉眼不可见。
+    for name in ("layout.tex", "layout_lualatex.tex"):
+        layout = (root / "assets" / name).read_text(encoding="utf-8")
+        assert "SimHei" in layout and layout.count("AutoFakeBold") >= 2, (name, "黑体也要 AutoFakeBold")
+    print("question lead formats (abstract / restatement / analysis): ok")
+
+
 def test_quality_gate(isolated):
     """内容门禁四条：空话无数字、连续公式墙、图表缺解读、问题分析带公式。"""
     import importlib.util
@@ -1029,6 +1078,7 @@ def main():
 
         test_abstract_overflow(isolated)
         test_typesetting_spec()
+        test_question_lead_formats()
         test_layout_audit(isolated)
         test_quality_gate(isolated)
         test_consistency_check(isolated)
@@ -1059,7 +1109,8 @@ def main():
     print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
           "quote pairing, caption syntax, figure/table range, bib/abstract purity, appendix numbering, "
           "AI statement/reference typography, "
-          "log-axis formatter, figure routing assets, heading/caption style, continued-table footer, generic-citation gate, "
+          "log-axis formatter, figure routing assets, question lead formats, heading/caption style, continued-table footer, "
+          "generic-citation gate, "
           "handwritten-number filter, heading parity, lualatex probe/fallback, flowchart backend, "
           "engine fallback, package whitelist/minimal-zip and AI-disclosure whitelist verified.")
 

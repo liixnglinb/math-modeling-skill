@@ -516,6 +516,30 @@ def layout_warnings(tex_text, abstract):
                              "note": "模型评价与改进必须分条：优点 / 缺点 / 改进与展望三节，"
                                      "每条以“（1）”起头独立成段，不要写成大段散文。"})
         break
+    # 问题分析逐问引导词：只认“问题一：核心主题短语”+ 1 个全角空格，旧写法一律点名。
+    for block in re.findall(r"\\section\{[^}]*问题分析[^}]*\}(.*?)"
+                            r"(?=\\section\*?\{|\\clearpage|\\end\{document\})",
+                            tex_text, re.S):
+        legacy = re.findall(r"对于问题\s*[0-9０-９一二三四五六七八九十]+[，,、]"
+                            r"|^[（(]\s*[1-9]\s*[）)]"
+                            r"|\\textbf\{[（(]\s*[1-9]\s*[）)]"
+                            r"|问题\s*[0-9０-９]+\s*[：:]", block, re.M)
+        if legacy:
+            warnings.append({"type": "analysis_question_numbering", "examples": legacy[:4],
+                             "note": "问题分析逐问段落段首只写“问题一：核心主题短语”（中文数字 + 中文冒号），"
+                                     "严禁“对于问题 1，”“（1）”“问题 1：”。"})
+        # 中文数字开头但没跟中文冒号：多半是把“问题重述”的写法搬到了问题分析。
+        uncolonized = re.findall(r"\\textbf\{问题([一二三四五六七八九十]+)(?!：)", block)
+        uncolonized += re.findall(r"\{\\heiti\\bfseries 问题([一二三四五六七八九十]+)(?!：)", block)
+        if uncolonized:
+            warnings.append({"type": "analysis_question_lead_format", "examples": uncolonized[:4],
+                             "note": "问题分析引导词要写足“问题一：核心主题短语”（8–14 字主题短语 + 全角空格），"
+                                     "不能只有“问题一”，也不要和问题重述的“问题一　正文”混用。"})
+        # 引导词收尾必须直接跟全角空格，补冒号/逗号/句点都会让首句读成半截。
+        tails = set(re.findall(r"\{\\heiti\\bfseries 问题[一二三四五六七八九十]+：[^{}]*\}(.)", block))
+        if tails - {"\u3000", ""}:
+            warnings.append({"type": "analysis_lead_punctuation", "chars": sorted(tails)[:4],
+                             "note": "问题分析引导词末尾不加任何标点，只空 1 个全角空格（U+3000）再写分析正文。"})
     return warnings
 
 
@@ -631,6 +655,10 @@ def annotate_tex(tex_text):
         "\\\\clearpage\\\\cumcmAppendixNumbering\\\\cumcmPageMark{cumcm-appendix}",
         tex_text, count=1)
     tex_text = normalize_headings(tex_text)
+    # 问题分析逐问引导词“问题一：核心主题短语”整段走黑体加粗：\textbf 是宋体加粗，
+    # 这里换字族到 \heiti（两份 layout 都提供该命令），保证引导词与正文明显分层。
+    tex_text = re.sub(r"\\textbf\{(问题[一二三四五六七八九十0-9]+：[^{}]*)\}",
+                      r"{\\heiti\\bfseries \1}", tex_text)
     # AI 工具使用声明 / 参考文献 / 附录：无编号章（\section*），不占正文一级章号。
     tex_text = re.sub(
         r"\\section\{(参考文献|AI\s*工具使用(?:声明|说明|详情)|附录[^{}]*)\}"

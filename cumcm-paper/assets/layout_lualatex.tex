@@ -45,12 +45,12 @@
   \IfFileExists{luatexja-fontspec.sty}{%
     \usepackage{luatexja-fontspec}%
     \IfFontExistsTF{SimSun}{%
-      \setmainjfont[AutoFakeBold=2.2]{SimSun}\setsansjfont{SimHei}%
+      \setmainjfont[AutoFakeBold=2.2]{SimSun}\setsansjfont[AutoFakeBold=2.2]{SimHei}%
     }{%
       \IfFontExistsTF{Noto Serif CJK SC}{%
-        \setmainjfont[AutoFakeBold=2.2]{Noto Serif CJK SC}\setsansjfont{Noto Sans CJK SC}%
+        \setmainjfont[AutoFakeBold=2.2]{Noto Serif CJK SC}\setsansjfont[AutoFakeBold=2.2]{Noto Sans CJK SC}%
       }{%
-        \setmainjfont{FandolSong-Regular}\setsansjfont{FandolHei-Regular}%
+        \setmainjfont{FandolSong-Regular}\setsansjfont[AutoFakeBold=2.2]{FandolHei-Regular}%
       }%
     }%
   }{%
@@ -63,20 +63,20 @@
     \usepackage{xeCJK}%
     \IfFontExistsTF{SimSun}{%
       \setCJKmainfont[AutoFakeBold=2.2]{SimSun}%
-      \setCJKsansfont{SimHei}%
+      \setCJKsansfont[AutoFakeBold=2.2]{SimHei}%
       \setCJKmonofont{FangSong}%
     }{%
       \IfFontExistsTF{Noto Serif CJK SC}{%
         \setCJKmainfont[AutoFakeBold=2.2]{Noto Serif CJK SC}%
-        \setCJKsansfont{Noto Sans CJK SC}%
+        \setCJKsansfont[AutoFakeBold=2.2]{Noto Sans CJK SC}%
         \setCJKmonofont{Noto Sans Mono CJK SC}%
       }{%
         \IfFontExistsTF{Songti SC}{%
           \setCJKmainfont[AutoFakeBold=2.2]{Songti SC}%
-          \setCJKsansfont{Heiti SC}%
+          \setCJKsansfont[AutoFakeBold=2.2]{Heiti SC}%
         }{%
           \setCJKmainfont[AutoFakeBold=2.2]{FandolSong-Regular}%
-          \setCJKsansfont{FandolHei-Regular}%
+          \setCJKsansfont[AutoFakeBold=2.2]{FandolHei-Regular}%
         }%
       }%
     }%
@@ -86,6 +86,8 @@
   }%
 \fi
 % 没有 ctex 就没有 \heiti / \ccwd，补同名命令，保证与 layout.tex 的写法一致。
+% 黑体一律补 AutoFakeBold：问题分析引导词“问题一：核心主题短语”要黑体加粗，
+% 而 SimHei/Noto Sans 本身没有粗体字重，不补就只是普通黑体。
 \providecommand{\heiti}{\sffamily}
 \providecommand{\zihao}[1]{}
 \providecommand{\ccwd}{1em}

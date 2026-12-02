@@ -128,3 +128,6 @@
 \IfFontExistsTF{SimSun}{%
   \setCJKfamilyfont{song}[BoldFont=SimSun,AutoFakeBold=2.2]{SimSun}%
 }{}
+% 7) 黑体字族补 AutoFakeBold：问题分析的“问题一：核心主题短语”引导词要黑体加粗，
+%    而 SimHei 本身没有粗体字重，不补就只是普通黑体，加粗完全看不出来。
+\IfFontExistsTF{SimHei}{\setCJKfamilyfont{hei}[AutoFakeBold=2.2]{SimHei}}{}
