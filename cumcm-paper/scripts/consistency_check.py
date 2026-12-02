@@ -261,24 +261,84 @@ def symbol_check(text, symbols_path, minimum=3, symbols_text=None):
         symbols=ordered)]
 
 
+CN_NUMERALS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+               "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _assumption_number(token):
+    """把“一 / 十二 / 1 / 01”统一成整数；认不出返回 None。"""
+    token = (token or "").strip()
+    if token.isdigit():
+        return int(token)
+    if not token:
+        return None
+    total = section = number = 0
+    for char in token:
+        if char in CN_NUMERALS:
+            number = CN_NUMERALS[char]
+        elif char == "十":
+            section += (number or 1) * 10
+            number = 0
+        elif char == "百":
+            section = (section + number) * 100
+            number = 0
+        else:
+            return None
+    return section + number
+
+
+def _cn_label(number):
+    """把编号还原成论文里的中文数字写法（1→一，12→十二），提示语才对得上正文。"""
+    digits = "零一二三四五六七八九"
+    if 1 <= number <= 9:
+        return digits[number]
+    if 10 <= number < 20:
+        return "十" + (digits[number - 10] if number > 10 else "")
+    if 20 <= number < 100:
+        return digits[number // 10] + "十" + (digits[number % 10] if number % 10 else "")
+    return str(number)
+
+
+def assumption_labels(text, with_list=True):
+    """列出假设编号，统一成“假设N”/“AN”，兼容中文数字与阿拉伯数字多种写法。
+
+    论文按“假设一：核心假设一句话概括。”分段写，旧稿可能是 `1. ` 列表或 `A1` 标记；
+    三套写法都要能对上，否则评价章的逐条复核会静默漏检。
+    """
+    labels = {}
+    text = text or ""
+    for token in re.findall(r"\bA\s?(\d+)\b", text):
+        labels.setdefault("A" + str(int(token)), "A" + str(int(token)))
+    # 中文数字与阿拉伯数字的“假设X”：“假设一：”“假设 1”都算；冒号可有可无。
+    for token in re.findall(r"假设[ \t]*([一二三四五六七八九十百零〇\d]+)", text):
+        number = _assumption_number(token)
+        if not number:
+            continue
+        labels.setdefault("假设" + str(number), "假设" + _cn_label(number))
+    # 兼容旧稿的有序列表写法：`1. 假设内容` / `2、假设内容`；点号后必须有空白，
+    # 否则“1.5 倍”会被误当成第 1 条。
+    if with_list:
+        for number in re.findall(r"^[ \t]*(\d+)(?:\.(?=[ \t])|[、)])[ \t]*\S", text, re.M):
+            if int(number):
+                labels.setdefault("假设" + str(int(number)), "假设" + _cn_label(int(number)))
+    return labels
+
+
 def assumption_check(text, assumptions_path, assumptions_text=None):
     if assumptions_path is None and assumptions_text is None:
         return []
     assumptions = (Path(assumptions_path).read_text(encoding="utf-8-sig")
                    if assumptions_path is not None else assumptions_text)
-    ids = set(re.findall(r"\bA\d+\b", assumptions))
-    ids.update(re.sub(r"[ \t]+", "", item)
-               for item in re.findall(r"假设[ \t]*\d+", assumptions))
-    ids.update("假设" + number for number in re.findall(r"^\s*(\d+)\s*[.、)]", assumptions, re.M))
+    ids = assumption_labels(assumptions)
     if not ids:
         return []
     body = paper_only(text)
     match = re.search(r"(?:^#{1,6}\s*[^\n]*(?:模型评价|局限)[^\n]*$|"
                       r"\\section\*?\{[^}]*(?:模型评价|局限)[^}]*\})", body, re.M)
     evaluation = body[match.start():] if match else ""
-    covered = {item for item in ids if item in evaluation or
-               item.replace("假设", "假设 ") in evaluation}
-    missing = sorted(ids - covered)
+    # 评价章可以用“假设一 / 假设 1 / A1”任一写法回指，全部按规范编号比对。
+    covered = set(assumption_labels(evaluation, with_list=False))
+    missing = sorted(label for key, label in ids.items() if key not in covered)
     if not missing:
         return []
     return [finding(

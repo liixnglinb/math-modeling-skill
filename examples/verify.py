@@ -177,7 +177,7 @@ def test_question_lead_formats():
         assert "**问题一：**" not in text, name
     # 模板问题分析章不许退回（1）/“对于问题 1，”这类旧写法（注释里的禁令说明先剔掉）。
     import re as _re
-    analysis = _re.sub(r"<!--.*?-->", "", template.split("# 问题分析", 1)[1].split("# 模型的假设", 1)[0],
+    analysis = _re.sub(r"<!--.*?-->", "", template.split("# 问题分析", 1)[1].split("# 模型假设", 1)[0],
                        flags=_re.S)
     for bad in ("（1）", "对于问题 1，", "1. "):
         assert bad not in analysis, ("模板问题分析", bad)
@@ -203,6 +203,56 @@ def test_question_lead_formats():
         layout = (root / "assets" / name).read_text(encoding="utf-8")
         assert "SimHei" in layout and layout.count("AutoFakeBold") >= 2, (name, "黑体也要 AutoFakeBold")
     print("question lead formats (abstract / restatement / analysis): ok")
+
+
+def test_assumption_format():
+    """模型假设：引导语 + “假设一：……”独占一段加粗 + 依据另起一段，禁 1./（1）列表。"""
+    import importlib.util
+    root = SCRIPTS.parent
+    template = (root / "assets" / "paper-template.md").read_text(encoding="utf-8")
+    writing = (root / "references" / "writing.md").read_text(encoding="utf-8")
+    skill = (root / "SKILL.md").read_text(encoding="utf-8")
+    chapter = template.split("# 模型假设", 1)[1].split("# 符号说明", 1)[0]
+    assert "针对本题题设条件与实际建模需要，提出以下假设：" in chapter
+    assert "**假设一：微网不具备向外部电网售电的能力。**" in chapter
+    assert "**假设二：储能充电和放电效率均为 90%。**" in chapter
+    assert "1. ……" not in chapter and "（1）" not in chapter.replace("（1）（2）", ""), "模板假设章不许留列表占位"
+    # 三份文档口径一致：都写“假设一：”，都不再要求 1. 2. 3. 编号假设。
+    for name, text in (("writing.md", writing), ("SKILL.md", skill)):
+        assert "假设一：核心假设一句话概括。" in text, name
+    assert "假设一：微网不具备向外部电网售电的能力。" in writing, "writing.md 要给完整两段示例"
+    assert "模型假设用 `1. 2. 3.` 编号" not in skill, "旧红线（1.2.3. 编号）必须删掉"
+    assert "假设部分**不要乱加粗**" not in writing, "旧“假设不加粗”条款必须删掉"
+    # 版式检查：列表编号 / 未加粗主句 / 主句缺句号 都要点名，合规稿一条都不报。
+    spec = importlib.util.spec_from_file_location("paper_assume", SCRIPTS / "paper.py")
+    paper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(paper)
+    good = ("\\section{模型假设}\n\n针对本题题设条件与实际建模需要，提出以下假设：\n\n"
+            "\\textbf{假设一：微网不具备向外部电网售电的能力。}\n\n题面未提供售电信息。\n\n"
+            "\\textbf{假设二：储能充电和放电效率均为 90\\%。}\n\n往返效率 81\\%。\n\n\\clearpage\n")
+    types = {w["type"] for w in paper.layout_warnings(good, "")}
+    assert not {t for t in types if t.startswith("assumption_")}, types
+    bads = {
+        "assumption_list_numbering": "1. 微网不具备向外部电网售电的能力。\n",
+        "assumption_lead_not_bold": "假设一：微网不具备向外部电网售电的能力。\n",
+        "assumption_lead_period": "\\textbf{假设一：微网不具备向外部电网售电的能力}\n",
+    }
+    for expected, body in bads.items():
+        bad = "\\section{模型假设}\n\n针对本题题设条件提出以下假设：\n\n" + body + "\n\\clearpage\n"
+        found = {w["type"] for w in paper.layout_warnings(bad, "")}
+        assert expected in found, (expected, found)
+    # 一致性审计要按中文数字归并：假设一 / 假设 1 / A1 视为同一条，旧 1. 列表仍兼容。
+    cc_spec = importlib.util.spec_from_file_location("cc_assume", SCRIPTS / "consistency_check.py")
+    cc = importlib.util.module_from_spec(cc_spec)
+    cc_spec.loader.exec_module(cc)
+    labels = cc.assumption_labels("**假设一：**略\n\n假设 2：略\n\nA3 略\n")
+    assert set(labels) == {"假设1", "假设2", "A3"}, labels
+    assert set(cc.assumption_labels("1. 微网不售电\n2、效率 90%\n")) == {"假设1", "假设2"}
+    assert cc.assumption_labels("0.9 的来源见题面。") == {}, "小数不能被当成假设编号"
+    text = "# 模型假设\n\n**假设一：**略\n\n# 模型评价与改进\n\n假设 1 成立。\n"
+    findings = cc.assumption_check(text, None, assumptions_text="**假设一：**略\n\n假设 2：略\n")
+    assert findings and findings[0]["assumptions"] == ["假设二"], findings
+    print("assumption format (lead paragraph + rationale paragraph): ok")
 
 
 def test_quality_gate(isolated):
@@ -329,7 +379,17 @@ def test_consistency_check(isolated):
     ordered_assumptions = folder / "assumptions_ordered.md"
     ordered_assumptions.write_text("1. 需求确定。\n2. 误差有界。\n", encoding="utf-8")
     reminder = module.assumption_check("# 模型评价与局限性\n\n没有逐项复核。", ordered_assumptions)
-    assert reminder[0]["assumptions"] == ["假设1", "假设2"], reminder
+    assert reminder[0]["assumptions"] == ["假设一", "假设二"], reminder
+    # 新口径：中文数字主句也要被识别，且“假设一 / 假设 1 / A1”归并成同一条。
+    chinese = folder / "assumptions_chinese.md"
+    chinese.write_text("**假设一：需求确定。**\n\n依据。\n\n**假设二：误差有界。**\n\n依据。\n",
+                       encoding="utf-8")
+    reminder = module.assumption_check("# 模型评价与局限性\n\n假设 1 已复核。", chinese)
+    assert reminder[0]["assumptions"] == ["假设二"], reminder
+    assert not module.assumption_check("# 模型评价与局限性\n\nA1、A2 都已复核。",
+                                       folder / "assumptions_a.md"
+                                       if (folder / "assumptions_a.md").write_text(
+                                           "A1 需求确定。\nA2 误差有界。\n", encoding="utf-8") else None)
 
     tex = ("正文引用 \\cite{known,missing}。\n\\section*{参考文献}\n"
            "\\begin{thebibliography}{9}\n\\bibitem{known} 已引用资料。\n"
@@ -718,9 +778,10 @@ def test_heading_and_caption_style():
     template = (assets / "paper-template.md").read_text(encoding="utf-8")
     assert "**针对问题一，**" in template and "**针对问题二，**" in template
     assert "# 问题一……模型建立与求解" in template and "# 问题一：" not in template
-    assumptions = template.split("# 模型的假设")[1].split("# 符号说明")[0]
+    assumptions = template.split("# 模型假设")[1].split("# 符号说明")[0]
     assumptions = re.sub(r"<!--.*?-->", "", assumptions, flags=re.S)
-    assert "1. ……" in assumptions and "（1）" not in assumptions, assumptions
+    assert "**假设一：" in assumptions and "**假设二：" in assumptions, "假设主句要加粗独占段"
+    assert "1. ……" not in assumptions and "（1）" not in assumptions, assumptions
 
 
 def test_continued_footer():
@@ -1079,6 +1140,7 @@ def main():
         test_abstract_overflow(isolated)
         test_typesetting_spec()
         test_question_lead_formats()
+        test_assumption_format()
         test_layout_audit(isolated)
         test_quality_gate(isolated)
         test_consistency_check(isolated)
@@ -1109,8 +1171,8 @@ def main():
     print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
           "quote pairing, caption syntax, figure/table range, bib/abstract purity, appendix numbering, "
           "AI statement/reference typography, "
-          "log-axis formatter, figure routing assets, question lead formats, heading/caption style, continued-table footer, "
-          "generic-citation gate, "
+          "log-axis formatter, figure routing assets, question lead formats, assumption format, heading/caption style, "
+          "continued-table footer, generic-citation gate, "
           "handwritten-number filter, heading parity, lualatex probe/fallback, flowchart backend, "
           "engine fallback, package whitelist/minimal-zip and AI-disclosure whitelist verified.")
 

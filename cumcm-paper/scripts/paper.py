@@ -540,6 +540,26 @@ def layout_warnings(tex_text, abstract):
         if tails - {"\u3000", ""}:
             warnings.append({"type": "analysis_lead_punctuation", "chars": sorted(tails)[:4],
                              "note": "问题分析引导词末尾不加任何标点，只空 1 个全角空格（U+3000）再写分析正文。"})
+    # 模型假设：不用 1./（1）列表，主句“假设一：……”必须加粗且句末带句号。
+    for block in re.findall(r"\\section\{[^}]*模型假设[^}]*\}(.*?)"
+                            r"(?=\\section\*?\{|\\clearpage|\\end\{document\})",
+                            tex_text, re.S):
+        listed = re.findall(r"^\s*(?:\d+[.、)]|[（(]\s*\d+\s*[）)])", block, re.M)
+        if listed:
+            warnings.append({"type": "assumption_list_numbering", "examples": listed[:6],
+                             "note": "模型假设不用 1./（1）列表：每条写成“**假设一：核心假设一句话概括。**”"
+                                     "独占一段，依据换行另起一段。"})
+        plain_leads = re.findall(r"^[ \t]*(?!\\textbf\{)(?!\\heiti\\bfseries )假设[一二三四五六七八九十]+[：:]",
+                                 block, re.M)
+        if plain_leads:
+            warnings.append({"type": "assumption_lead_not_bold", "examples": plain_leads[:4],
+                             "note": "每条假设的主句要整句加粗：“**假设一：……。**”，依据段不加粗。"})
+        bold_leads = re.findall(r"\\textbf\{假设[一二三四五六七八九十]+[：:][^{}]*\}", block)
+        unpunctuated = [item for item in bold_leads if not item[:-1].endswith("。")]
+        if unpunctuated:
+            warnings.append({"type": "assumption_lead_period", "examples": unpunctuated[:3],
+                             "note": "假设主句以中文句号收尾：“**假设一：核心假设一句话概括。**”，"
+                                     "句号在加粗范围内。"})
     return warnings
 
 
