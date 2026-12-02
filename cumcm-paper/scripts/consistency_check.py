@@ -333,8 +333,8 @@ def assumption_check(text, assumptions_path, assumptions_text=None):
     if not ids:
         return []
     body = paper_only(text)
-    match = re.search(r"(?:^#{1,6}\s*[^\n]*(?:模型评价|局限)[^\n]*$|"
-                      r"\\section\*?\{[^}]*(?:模型评价|局限)[^}]*\})", body, re.M)
+    match = re.search(r"(?:^#{1,6}\s*[^\n]*(?:模型(?:的)?评价|局限)[^\n]*$|"
+                      r"\\section\*?\{[^}]*(?:模型(?:的)?评价|局限)[^}]*\})", body, re.M)
     evaluation = body[match.start():] if match else ""
     # 评价章可以用“假设一 / 假设 1 / A1”任一写法回指，全部按规范编号比对。
     covered = set(assumption_labels(evaluation, with_list=False))

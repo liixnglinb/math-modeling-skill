@@ -1,0 +1,28 @@
+{
+  "baseline": {
+    "total_cost": 645,
+    "freight": 220,
+    "fixed_cost": 425
+  },
+  "optimal": {
+    "total_cost": 603,
+    "freight": 318,
+    "fixed_cost": 285,
+    "open": [
+      "A",
+      "C"
+    ]
+  },
+  "savings_pct": 6.51,
+  "ablation": {
+    "total_cost": 661,
+    "degradation_pct": 9.62,
+    "rule": "每个需求点只允许单仓供货"
+  },
+  "failure": {
+    "last_feasible_factor": 1.3,
+    "fail_factor": 1.35,
+    "fail_capacity": 145,
+    "fail_demand": 148
+  }
+}

@@ -45,6 +45,9 @@ EXPRESS_ARTIFACTS = {
     9: ARTIFACTS[9],
 }
 PACES = ("strict", "express")
+# 两段式审稿的第一段：阶段 3 完成后的前置路线快审记录。推荐检查，不阻塞推进。
+PRE_REVIEW_FILE = "pre_review.md"
+PRE_REVIEW_STATUS = re.compile(r"^\s*pre_review_status:\s*(pass|partial|skip|hold)\b\s*(.*)$")
 CONFIRMATIONS = {
     "route": ("problem.md", "routes.md"),
     "assumptions": ("routes.md", "assumptions.md", "symbols.md", "model.md"),
@@ -563,6 +566,25 @@ def confirm(project, state, args):
     print(f"Recorded confirmation: {args.checkpoint}")
 
 
+def pre_review_verdict(project):
+    """前置路线快审判定：(pass|partial|skip|hold|missing|invalid, 说明)。
+
+    只读首行 `pre_review_status:`，任何异常都退化为"缺失/格式不符"并给提示，
+    绝不因此拦住阶段推进——起不了隔离子 Agent 的环境必须能照常 end-to-end 直出。
+    """
+    path = project.path(PRE_REVIEW_FILE)
+    if not path.is_file():
+        return "missing", ""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        match = PRE_REVIEW_STATUS.match(line)
+        if match:
+            return match.group(1), match.group(2).strip()
+        return "invalid", line.strip()[:40]
+    return "invalid", "空文件"
+
+
 def validate_delivery(project):
     pdf_audit = compile_paper(project.file("paper.md"), project.file("claims.json"),
                               project.path("build"), check=True)
@@ -707,6 +729,29 @@ def complete(project, state, args):
             # 快跑模式不做中途强停顿：三处人工确认后置到成稿后统一复核，
             # 但审计、独立审稿、交付校验照旧，可信底线不变。
             print(f"Express 模式：跳过 {', '.join(gates)} 中途确认，定稿后统一复核。")
+            if stage == 3:
+                verdict, detail = pre_review_verdict(project)
+                if args.skip_pre_review or verdict == "skip":
+                    # 推荐检查，不是阻塞门：环境里起不了隔离子 Agent 时明确跳过。
+                    print("Express 模式：前置路线快审已跳过（--skip-pre-review / "
+                          "pre_review_status: skip），阶段推进不受影响。")
+                elif verdict == "missing":
+                    print("Express 模式建议：阶段 3 完成后先做一次前置路线快审——隔离子 Agent 只读"
+                          "题面 + model_plan.md，按 references/review.md 的十条清单核查审题/约束/"
+                          "痛点升维/小规模试算，写入 pre_review.md（首行 "
+                          "pre_review_status: pass|partial|hold）。不具备子 Agent 环境时加 "
+                          "--skip-pre-review，不阻塞后续阶段。")
+                elif verdict == "hold":
+                    print("[WARN] 前置路线快审为 hold：" + (detail or "见 pre_review.md") +
+                          "——按流程应回退阶段 3 重选路线；若判断可继续，请在 "
+                          "model_plan.md 或 rebuttal.md 记录理由。")
+                elif verdict == "invalid":
+                    print(f"Express 模式：前置路线快审记录格式不符（首行读作 {detail!r}），"
+                          "应写 pre_review_status: pass|partial|hold|skip；本条仅提示，不阻塞推进。")
+                    files.add(PRE_REVIEW_FILE)
+                else:
+                    files.add(PRE_REVIEW_FILE)
+                    print(f"Express 模式：前置路线快审 {verdict}，已纳入阶段 3 指纹。")
         else:
             for gate in gates:
                 if not checkpoints_current(project, state, gate):
@@ -797,6 +842,8 @@ def build_parser():
     mark.add_argument("--run", action="append", default=[])
     mark.add_argument("--derivation-only", action="store_true")
     mark.add_argument("--partial", action="store_true")
+    mark.add_argument("--skip-pre-review", action="store_true",
+                      help="express 模式下跳过阶段 3 的前置路线快审（推荐检查，不阻塞推进）")
     mark.add_argument("--note", default="")
     back = commands.add_parser("rollback")
     back.add_argument("stage", choices=ARTIFACTS, type=int)
@@ -815,6 +862,7 @@ def main():
         if args.action == "status":
             state = read_json(project.state_file)
             result = {"mode": state["mode"], "pace": state.get("pace", "strict"),
+                      "pre_review": pre_review_verdict(project)[0],
                       "stages": stage_statuses(project, state),
                       "confirmed": {key: checkpoints_current(project, state, key)
                                     for key in CONFIRMATIONS}}

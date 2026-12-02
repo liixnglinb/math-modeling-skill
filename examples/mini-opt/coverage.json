@@ -1,0 +1,18 @@
+{
+  "questions": [
+    {
+      "id": "Q1",
+      "status": "verified",
+      "answer": "启用 A、C 两仓，总费用 603 元，较全开仓基线 645 元节省 6.51%；强制单仓供货会退化 9.62%，需求上调到 1.35 倍时因容量不足不可行。",
+      "section": "问题一 容量约束下的启仓与整数配送",
+      "method": "code",
+      "claims": ["baseline", "optimal", "savings", "ablation", "failure"],
+      "abstract_claims": ["baseline", "optimal", "savings"],
+      "evidence": ["results.json"],
+      "code": ["solve.py"],
+      "runs": ["solve-01"],
+      "model": "model_plan.md#Q1",
+      "validation": "model_plan.md#三维验证"
+    }
+  ]
+}

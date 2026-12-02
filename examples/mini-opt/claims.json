@@ -1,0 +1,7 @@
+{
+  "baseline": {"question": "1", "file": "results.json", "key": "/baseline/total_cost", "format": "d", "evidence": "全开仓最低单价配送的逐约束回代与费用分项复算。"},
+  "optimal": {"question": "1", "file": "results.json", "key": "/optimal/total_cost", "format": "d", "evidence": "七个开仓组合逐组精确枚举，最小者为 A+C，再按原始输入回代需求平衡与容量。"},
+  "savings": {"question": "1", "file": "results.json", "key": "/savings_pct", "format": ".2f", "evidence": "同口径基准费用与优化费用之差除以基准费用。"},
+  "ablation": {"question": "1", "file": "results.json", "key": "/ablation/degradation_pct", "format": ".2f", "evidence": "保持 A+C 开仓、强制每点单仓供货后的费用退化幅度。"},
+  "failure": {"question": "1", "file": "results.json", "key": "/failure/last_feasible_factor", "format": ".2f", "evidence": "需求等比上调至容量上限前的最后一个可行倍率。"}
+}

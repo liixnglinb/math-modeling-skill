@@ -163,13 +163,15 @@ def test_question_lead_formats():
     template = (root / "assets" / "paper-template.md").read_text(encoding="utf-8")
     writing = (root / "references" / "writing.md").read_text(encoding="utf-8")
     skill = (root / "SKILL.md").read_text(encoding="utf-8")
-    # 问题分析的标准示例：中文数字 + 中文冒号 + 主题短语 + 全角空格，三处文档都要有。
+    # 问题分析的标准示例：中文数字 + 中文冒号 + 主题短语 + 全角空格。
+    # 完整示例只保留在 writing.md 与模板里（SKILL.md 瘦身后只放紧凑速查表，见下方断言）。
     lead = "**问题一：确定性条件下的最优购电策略**\u3000"
-    for name, text in (("paper-template.md", template), ("writing.md", writing), ("SKILL.md", skill)):
+    for name, text in (("paper-template.md", template), ("writing.md", writing)):
         assert lead in text, (name, "问题分析引导词必须“问题一：主题短语”+ 全角空格")
         assert "**问题一**\u3000" in text, (name, "问题重述引导词必须“问题一”+ 全角空格")
+    assert "**问题一：核心主题短语**" in skill and "**问题一**\u3000" in skill, "SKILL 速查表缺三处引导格式"
     # 对照表三条口径必须落在 SKILL.md，防止摘要/重述/分析互相串格式。
-    for token in ("**针对问题一，**", "**问题一：核心主题短语**", "小问段首引导格式"):
+    for token in ("**针对问题一，**", "**问题一：核心主题短语**", "微排版速查表"):
         assert token in skill, token
     # 问题分析段末不许挂标点（“问题一：短语：”“问题一：短语，”都是错的）。
     for name, text in (("paper-template.md", template), ("writing.md", writing), ("SKILL.md", skill)):
@@ -205,6 +207,43 @@ def test_question_lead_formats():
     print("question lead formats (abstract / restatement / analysis): ok")
 
 
+def test_question_lead_normalization():
+    """paper.py 只在摘要/重述/分析三节内规整段首，其余章节的“问题一”不得被误改。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paper_normalize", SCRIPTS / "paper.py")
+    paper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(paper)
+    source = "\n".join([
+        "# 摘要", "",
+        "**针对问题 1，** 建立模型。",
+        "针对问题2,给出结果。",
+        "**关键词**：应急配送；选址", "",
+        "# 问题重述", "",
+        "## 问题提出", "",
+        "**问题1**：在已知条件下……",
+        "问题二、考虑随机波动。",
+        "问题三中还有综合调度。", "",
+        "# 问题分析", "",
+        "**问题1：确定性最优购电**  负载已知。",
+        "问题二: 不确定性下的滚动策略  逐日变化。", "",
+        "# 附录", "",
+        "问题一 这里只是正文提及，不该被改。",
+    ])
+    fixed, fixes = paper.normalize_question_leads(source)
+    assert "**针对问题一，**建立模型。" in fixed
+    assert "**针对问题二，**给出结果。" in fixed
+    assert "**关键词**\u3000应急配送；选址" in fixed
+    assert "**问题一**\u3000在已知条件下……" in fixed
+    assert "**问题二**\u3000考虑随机波动。" in fixed
+    assert "问题三中还有综合调度。" in fixed, "正文续写段不能被当成列举段"
+    assert "**问题一：确定性最优购电**\u3000负载已知。" in fixed
+    assert "**问题二：不确定性下的滚动策略**\u3000逐日变化。" in fixed
+    assert fixed.rstrip().endswith("问题一 这里只是正文提及，不该被改。"), "附录里不得被全局替换"
+    assert all(item["line"] > 0 for item in fixes)
+    assert {item["section"] for item in fixes} <= {"abstract", "restate", "analysis"}
+    print("question lead auto-normalization (scoped to abstract/restatement/analysis): ok")
+
+
 def test_assumption_format():
     """模型假设：引导语 + “假设一：……”独占一段加粗 + 依据另起一段，禁 1./（1）列表。"""
     import importlib.util
@@ -217,9 +256,11 @@ def test_assumption_format():
     assert "**假设一：微网不具备向外部电网售电的能力。**" in chapter
     assert "**假设二：储能充电和放电效率均为 90%。**" in chapter
     assert "1. ……" not in chapter and "（1）" not in chapter.replace("（1）（2）", ""), "模板假设章不许留列表占位"
-    # 三份文档口径一致：都写“假设一：”，都不再要求 1. 2. 3. 编号假设。
+    # 三份文档口径一致：都写“假设一：”两段式；SKILL 瘦身后只保留速查表写法。
+    assert "假设一：核心假设一句话概括。" in writing
+    assert "**假设一：一句话概括。**" in skill and "假设一" in skill, "SKILL 速查表要保留假设两段式"
     for name, text in (("writing.md", writing), ("SKILL.md", skill)):
-        assert "假设一：核心假设一句话概括。" in text, name
+        assert "假设一：" in text, name
     assert "假设一：微网不具备向外部电网售电的能力。" in writing, "writing.md 要给完整两段示例"
     assert "模型假设用 `1. 2. 3.` 编号" not in skill, "旧红线（1.2.3. 编号）必须删掉"
     assert "假设部分**不要乱加粗**" not in writing, "旧“假设不加粗”条款必须删掉"
@@ -644,8 +685,20 @@ def test_figure_routing_assets():
         assert marker in roadmap, marker
     doc = (SCRIPTS.parent / "references" / "figures.md").read_text(encoding="utf-8")
     for marker in ("第一优先级", "第二优先级", "标准 A", "标准 B", "标准 C",
-                   "强制视觉目检", "绝不用生图模型伪造数据曲线"):
+                   "图内不许有文字", "绝不用生图模型伪造数据曲线",
+                   "渲染超过 60 秒", "立即无缝切到 `flowchart_tikz.tex`"):
         assert marker in doc, marker
+    # 路由已反转：技术路线图/流程图的主选必须是模板；生图模型只许出现在图 1 那一行。
+    table = doc.split("## 一、按图的类型选工具", 1)[1].split("## 二、", 1)[0]
+    for row in ("总技术路线图", "算法求解流程图"):
+        line = next(item for item in table.splitlines() if row in item)
+        first = line.split("|")[2]
+        assert "html" in first.lower(), (row, first)
+        assert "**生图" not in first and "取消生图路线" in line, (row, line)
+    allowed = [l for l in table.splitlines() if "仅限图 1" in l]
+    assert len(allowed) == 1 and "背景场景" in allowed[0], allowed
+    assert not [l for l in table.splitlines() if "生图" in l and "绝不用" not in l
+                and "取消" not in l and "仅限图 1" not in l and "不再有" not in l], "其他图型不许再走生图"
     spec = importlib.util.spec_from_file_location("plot_style_headroom", assets / "plot_style.py")
     style = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(style)
@@ -1237,6 +1290,7 @@ def main():
         test_abstract_overflow(isolated)
         test_typesetting_spec()
         test_question_lead_formats()
+        test_question_lead_normalization()
         test_assumption_format()
         test_cross_platform_fonts_and_pandoc()
         test_symbol_table_alignment()
@@ -1270,7 +1324,8 @@ def main():
     print("Abstract overflow, layout audit, quality gate, reference/terminology consistency, "
           "quote pairing, caption syntax, figure/table range, bib/abstract purity, appendix numbering, "
           "AI statement/reference typography, "
-          "log-axis formatter, figure routing assets, question lead formats, assumption format, "
+          "log-axis formatter, figure routing assets, question lead formats, "
+          "scoped question-lead auto-normalization, assumption format, "
           "cross-platform fonts/pandoc-highlight, symbol-table alignment, heading/caption style, "
           "continued-table footer, generic-citation gate, "
           "handwritten-number filter, heading parity, lualatex probe/fallback, flowchart backend, "

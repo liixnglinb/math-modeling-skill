@@ -7,6 +7,8 @@
 
 真正的原创性来自你自己的建模、求解和验证过程，由阶段 1–8 的实际工作保证，由 [独立审稿](review.md) 复核，而不是由这里的工具保证。
 
+**默认口径：本环节不阻塞交付。** `originality.py` 默认只做**本地参考资料无意重复扫描**——扫描对象是你主动提供的语料（TXT/Markdown/文本型 PDF/DOCX），不需要 GPU、不需要安装 PyTorch/AIGC 模型，几秒跑完；即使语料为空也能出报告。报告只写 `similarity` 段，`aigc` 段记 `status: no_local_model`。**PyTorch/Transformers/AIGC 模型一律是可选增强，不是必装项**：没装就跳过，不记失败、不反复尝试安装、不因此推迟阶段 9。
+
 以下检查处理已授权在本机读取的文件。默认只查本地，报告中会包含文本片段和路径，随内部审稿材料保管。
 
 ## 一、无意重复检查
@@ -21,9 +23,11 @@ python scripts/originality.py 项目/paper.md --corpus 项目/仅授权比对的
 
 对照语料由用户授权提供，语料为空、扫描页和无可提取正文会在报告标记。
 
-## 二、可选的段落信号（仅作参考，不是目标）
+## 二、可选的段落信号（仅作参考，不是目标，也不必装）
 
 如确有需要，可用指定的本地二分类 safetensors 模型对中文段落打分，需 PyTorch 和 Transformers。**这些分数只作复核线索，不换算成整篇"AI 率"，也不作为修改目标。** 分数受领域、长度、文风和人机协作影响，专业文本同样可能得高分。是否使用 AI、如何披露，一律以真实使用记录和当届规则为准，不从检测推定。
+
+**这不是安装项**：缺 PyTorch/Transformers、模型体积大、离线环境装不上，都直接跳过——不传 `--model-dir` 时 `originality.py` 把 `aigc.status` 记成 `no_local_model`，`workflow.py complete 9` 只拦 `failed`，不拦"没有本地模型"。**不要为了跑这一项去装依赖、下权重、开代理**，那是在用交付时间换一个不参与评分的数字。
 
 配置 `--model-dir` 与已核对的机器生成标签序号 `--ai-label`。保留模型来源、版本、标签含义及模型适用性。可用的模型为 [AIGC_detector_zhv3 safetensors 版本](https://huggingface.co/yuchuantian/AIGC_detector_zhv3/tree/f8d1e1ecc87f37449968bd1d8ea3d17a5615a887)，权重 SHA-256 为 `babf51f45f0110215629bbaf34d439dc5ab6a5070c95dd0ab43e5adf045ec631`。模型放在 Skill 之外，不运行远程代码或上传文本。该模型由 [论文作者的 GitHub 仓库](https://github.com/YuchuanTian/AIGC_text_detector/blob/c745a14bc522e60e433bb94f2fea535f4824981c/README.md) 发布，`--ai-label 1` 的标签定义来自 [模型作者的推理示例](https://huggingface.co/spaces/yuchuantian/AIGC_text_detector/blob/191c98291f204cae3e52db965ab0f944c9005067/app.py)。在其他机器上用实际本地目录。
 

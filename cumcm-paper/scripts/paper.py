@@ -611,7 +611,7 @@ def layout_warnings(tex_text, abstract):
         warnings.append({"type": "abstract_question_numbering", "examples": arabic_lead[:4],
                          "note": "摘要小问编号必须用中文数字：“针对问题一，”“针对问题二，”，"
                                  "严禁“针对问题 1，/ 针对问题 2，”这种阿拉伯数字写法。"})
-    for block in re.findall(r"\\section\{[^}]*模型评价[^}]*\}(.*?)"
+    for block in re.findall(r"\\section\{[^}]*模型(?:的)?评价[^}]*\}(.*?)"
                             r"(?=\\section\*?\{|\\clearpage|\\end\{document\})",
                             tex_text, re.S):
         items = len(re.findall(r"[（(]\s*\d+\s*[）)]", block))
@@ -1000,6 +1000,122 @@ def normalize_headings(tex_text):
     return tex_text
 
 
+LEAD_SECTIONS = {
+    "abstract": ("摘要",),
+    "restate": ("问题重述", "问题提出"),
+    "analysis": ("问题分析",),
+}
+CN_NUMERALS = "一二三四五六七八九十"
+# 小问段首：只在这三节的正文行内规整，绝不全局替换——正文推理与附录里出现的
+# “问题一”是普通名词，全局正则会把它们一起改坏。
+RESTATE_LEAD = re.compile(
+    r"^(?P<pad>[ \t]*)(?P<bold>\*\*)?问题[ \t]*(?P<num>[0-9０-９一二三四五六七八九十]+)"
+    r"(?P<close>\*\*)?(?P<gap>[ \t\u3000]*[：:、,，.。]?[ \t\u3000]*)(?P<rest>.*)$")
+ANALYSIS_BOLD = re.compile(
+    r"^(?P<pad>[ \t]*)\*\*问题[ \t]*(?P<num>[0-9０-９一二三四五六七八九十]+)[ \t]*"
+    r"(?P<colon>[：:]?)[ \t]*(?P<topic>[^*]+?)[ \t]*\*\*[ \t\u3000]*(?P<rest>.*)$")
+ANALYSIS_PLAIN = re.compile(
+    r"^(?P<pad>[ \t]*)问题[ \t]*(?P<num>[0-9０-９一二三四五六七八九十]+)[ \t]*"
+    r"[：:][ \t]*(?P<topic>[^，。；;：:\s]{2,20})[ \t\u3000]+(?P<rest>.*)$")
+ABSTRACT_LEAD = re.compile(
+    r"^(?P<pad>[ \t]*)(?P<bold>\*\*)?针对问题[ \t]*(?P<num>[0-9０-９一二三四五六七八九十]+)"
+    r"[ \t]*(?P<punct>[，,：:]?)[ \t]*(?P<close>\*\*)?[ \t\u3000]*(?P<rest>.*)$")
+
+
+def cn_number(value):
+    """把 1–20 的阿拉伯数字换成中文数字；已是中文的原样返回。"""
+    if not value.isdigit():
+        return value
+    number = int(value)
+    if 1 <= number <= 10:
+        return CN_NUMERALS[number - 1]
+    if 11 <= number <= 19:
+        return "十" + CN_NUMERALS[number - 11]
+    if number == 20:
+        return "二十"
+    return value
+
+
+def _abstract_lead(line):
+    match = ABSTRACT_LEAD.match(line)
+    if not match:
+        return None
+    number, rest = cn_number(match["num"]), match["rest"].lstrip(" \t\u3000")
+    return f"{match['pad']}**针对问题{number}，**{rest}"
+
+
+def _restate_lead(line):
+    match = RESTATE_LEAD.match(line)
+    if not match:
+        return None
+    bolded = bool(match["bold"] and match["close"])
+    # “问题一中……”这类正文续写不是列举段，保守起见不动。
+    if not bolded and not match["gap"] and match["rest"]:
+        return None
+    number, rest = cn_number(match["num"]), match["rest"].lstrip(" \t\u3000")
+    return f"{match['pad']}**问题{number}**\u3000{rest}"
+
+
+def _analysis_lead(line):
+    bold = ANALYSIS_BOLD.match(line)
+    if bold and bold["topic"].strip():
+        number = cn_number(bold["num"])
+        rest = bold["rest"].lstrip(" \t\u3000")
+        return f"{bold['pad']}**问题{number}：{bold['topic'].strip()}**\u3000{rest}"
+    plain = ANALYSIS_PLAIN.match(line)
+    if plain:
+        number = cn_number(plain["num"])
+        rest = plain["rest"].lstrip(" \t\u3000")
+        return f"{plain['pad']}**问题{number}：{plain['topic'].strip()}**\u3000{rest}"
+    return None
+
+
+def _keyword_line(line):
+    """摘要关键词行：标签统一加粗 + 一个全角空格（词间空格在 tex 阶段再归一）。"""
+    match = re.match(r"^[ \t]*\*\*关键词\*\*[：:]?[ \t\u3000]*(?P<words>.*)$", line)
+    if not match:
+        return None
+    words = re.sub(r"[ \t\u3000]{2,}", "\u3000\u3000", match["words"].strip())
+    return f"**关键词**\u3000{words}" if words else "**关键词**"
+
+
+LEAD_FIXERS = {"abstract": lambda line: _keyword_line(line) or _abstract_lead(line),
+               "restate": _restate_lead, "analysis": _analysis_lead}
+
+
+def normalize_question_leads(text):
+    """按章节作用域规整小问段首，返回 (新文本, 修复记录)。
+
+    只在“摘要 / 问题重述（问题提出）/ 问题分析”三节内动正文行：统一中文数字、
+    加粗引导词、一个全角空格衔接；代码围栏与标题行一律跳过。修复记录带源稿行号，
+    便于把结果回写源稿而不是每次靠脚本救。
+    """
+    lines = text.splitlines()
+    section, fence, fixes = None, False, []
+    for index, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        heading = re.match(r"^#{1,6}[ \t]+(.*)$", line)
+        if heading:
+            title = heading.group(1)
+            section = next((key for key, names in LEAD_SECTIONS.items()
+                            if any(name in title for name in names)), None)
+            continue
+        if section is None or not line.strip():
+            continue
+        fixed = LEAD_FIXERS[section](line)
+        if fixed is None or fixed == line:
+            continue
+        fixes.append({"line": index + 1, "section": section,
+                      "before": line.strip()[:40], "after": fixed.strip()[:40]})
+        lines[index] = fixed
+    body = "\n".join(lines)
+    return body + ("\n" if text.endswith("\n") else ""), fixes
+
+
 KEYWORDS_LABEL = re.compile(r"(?:\\noindent)?\\textbf\{关键词[：:]?\}[：:]?[\s\u3000]*")
 
 
@@ -1069,7 +1185,9 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
             raise ValueError("paper.tex 需要一个完整的 LaTeX 文档（含 \\begin{document}）")
     expanded, bindings = expand_claims(raw, manifest)
     expanded, quote_warnings = normalize_quotes(expanded)
+    lead_fixes = []
     if mode == "md":
+        expanded, lead_fixes = normalize_question_leads(expanded)
         expanded = style_captions_markdown(expanded)
 
     names = ("paper.tex", "paper.pdf") if mode == "tex" else ("paper.md", "paper.tex", "paper.pdf")
@@ -1142,6 +1260,13 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
 
     warnings = review_warnings(expanded, raw_abstract)
     warnings.extend(quote_warnings)
+    if lead_fixes:
+        warnings.append({
+            "type": "question_lead_autofixed", "lines": [item["line"] for item in lead_fixes][:10],
+            "fixes": lead_fixes[:10],
+            "note": "已按章节作用域自动规整小问段首/关键词行（中文数字、加粗、全角空格）；"
+                    "行号是 paper.md 源稿行号，改这次不影响编译，但建议按行号回写源稿，"
+                    "否则下次重跑仍会重复提示。"})
     if loose_floats:
         warnings.append({"type": "float_placement_rewritten", "specs": loose_floats[:5],
                          "note": "手写的 \\begin{table}[htbp]/[t]/[b] 已强制改为 [H]：表格一旦浮动就会"
