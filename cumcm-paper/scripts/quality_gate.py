@@ -308,11 +308,12 @@ def _table_units_hits(markdown):
 
 
 def _table_units_hits_tex(tex):
-    """tex 直通：longtable / tabularx 的表头行（\toprule 与 \midrule 之间）查单位。"""
+    r"""tex 直通：longtable / tabularx 的表头行（\toprule 与 \midrule 之间）查单位。"""
     hits = []
-    for block in re.findall(r"\\begin\{(?:longtable|tabularx)\}.*?\\midrule(.*?)(?:\\end|\\bottomrule)",
-                            tex, re.S):
-        header = block.split("\\\\")[0] if block else ""
+    for block in re.findall(r"\\toprule(.*?)\\midrule", tex, re.S):
+        header = block.replace("\\noalign{}", "").strip()
+        if "&" not in header:
+            continue                      # 没成形表头（\noalign 之类），不猜
         if UNIT_HINT.search(header):
             continue
         hits.append({"header": header.strip()[:60]})
@@ -320,10 +321,18 @@ def _table_units_hits_tex(tex):
 
 
 def check_table_units(markdown=None, tex=None, limit=4):
-    """正文结果表必须给单位：表头和表题都没有单位时提示补上。"""
-    hits = _table_units_hits(markdown) if markdown else []
-    if not hits and tex:
+    """正文结果表必须给单位：表头和表题都没有单位时提示补上。
+
+    markdown 与 tex 是同一篇的两种形态，**只查一遍**：md 模式看源稿，
+    只有直通 tex（没有 md）时才退回解析 longtable，否则 tex 里的
+    `\\noalign{}` 之类排版噪声会被当成表头，造成重复误报。
+    """
+    if markdown:
+        hits = _table_units_hits(markdown)
+    elif tex:
         hits = _table_units_hits_tex(tex)
+    else:
+        hits = []
     if not hits:
         return []
     return [{"type": "table_missing_unit", "examples": hits[:limit],

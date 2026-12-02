@@ -66,7 +66,7 @@ def test_layout_audit(isolated):
               "evidence": "solve.py", "format": ".2f"}}), encoding="utf-8")
     (folder / "paper.md").write_text(
         "---\ntitle: \"版式探针\"\n---\n\n# 摘要\n\n"
-        "**针对问题 1、**用探针检查排版，数值为 {{claim:s}}。\n\n"
+        "**针对问题一，**用探针检查排版，数值为 {{claim:s}}。\n\n"
         "**关键词：**甲；乙；丙\n\n<!-- cumcm:body -->\n\n# 问题重述\n\n探针正文引用资料 [1]。\n\n"
         "# 符号说明\n\n| 序号 | 符号 | 含义 | 单位 |\n| --- | --- | --- | --- |\n"
         "| 1 | $\\Omega$, $R_0$ | 两个符号挤一行 | — |\n| 2 | $P$ | 功率 | kW |\n\n"
@@ -120,6 +120,33 @@ def test_layout_audit(isolated):
     left, right = min(word[0] for word in head), max(word[2] for word in head)
     assert abs((left + right) / 2 - 595.28 / 2) < 12, "一级标题必须居中"
     assert "".join(word[4] for word in head).startswith("一、问题重述"), head
+
+
+def test_typesetting_spec():
+    """版式口径回归：单倍行距、标题字号/间距、摘要 1 行留白、3 列符号表、20 页上限。"""
+    assets = SCRIPTS.parent / "assets"
+    for name in ("layout.tex", "layout_lualatex.tex"):
+        layout = (assets / name).read_text(encoding="utf-8")
+        assert "\\linespread{1.0}" in layout, (name, "正文/摘要必须单倍行距")
+        assert "\\linespread{1.25}" not in layout and "\\linespread{1.24}" not in layout, name
+        assert "font={small,rm,bf}" in layout, (name, "图表题必须宋体+Times 加粗，不能走黑体")
+        assert "fontsize{14}{16.8}" in layout, (name, "一级标题四号 14pt")
+        assert "摘\\hspace{1em}要" in layout, (name, "“摘　要”字间空一格")
+        assert "\\vspace{\\baselineskip}" in layout, (name, "摘要标题段前段后各 1 行")
+        assert "beforeskip=6pt" in layout or "{6pt}{6pt}" in layout, (name, "标题段前段后 6pt")
+    source = (SCRIPTS / "paper.py").read_text(encoding="utf-8")
+    assert '"body_at_most_20_pages"' in source, "正文页数硬校验必须为 20 页"
+    assert '"body_at_most_30_pages"' not in source
+    # 3 列符号表（符号 | 意义 | 备注·单位）：第一列就是符号列，一行两个符号必须被识别。
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paper_sym", SCRIPTS / "paper.py")
+    paper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(paper)
+    tex = ("\\section{符号说明}\n\\begin{longtable}[]{@{}ccc@{}}\n"
+           "$\\Omega$, $R_0$ & 两个符号挤一行 & — \\\\\n\\end{longtable}\n\\clearpage\n")
+    assert "symbol_row_packed" in {item["type"] for item in paper.layout_warnings(tex, "")}, \
+        "3 列符号表也必须检测到一行多符号"
+    print("typesetting spec (single spacing / 14pt headings / 3-col symbols / 20 pages): ok")
 
 
 def test_quality_gate(isolated):
@@ -473,7 +500,7 @@ def test_hard_gates(isolated):
     # ① 目录页 + 首页页码：两个硬检查都必须 false（退出码 1）。
     (folder / "paper.md").write_text(
         "---\ntitle: \"门禁探针\"\n---\n\n# 摘要\n\n"
-        "**针对问题 1、**门禁探针摘要，数值 {{claim:s}}。\n\n"
+        "**针对问题一，**门禁探针摘要，数值 {{claim:s}}。\n\n"
         "**关键词：**甲；乙；丙\n\n"
         "```{=latex}\n\\tableofcontents\n\\vfill\n\\begin{center}1\\end{center}\n```\n\n"
         "<!-- cumcm:body -->\n\n# 问题与数据\n\n探针正文，不提任何图表。\n\n"
@@ -486,7 +513,7 @@ def test_hard_gates(isolated):
     # ② 缺 AI 声明 + 文献零引用：两条硬检查都要拦住。
     (folder / "paper.md").write_text(
         "---\ntitle: \"门禁探针\"\n---\n\n# 摘要\n\n"
-        "**针对问题 1、**门禁探针摘要，数值 {{claim:s}}。\n\n"
+        "**针对问题一，**门禁探针摘要，数值 {{claim:s}}。\n\n"
         "**关键词：**甲；乙；丙\n\n<!-- cumcm:body -->\n\n# 问题与数据\n\n"
         "探针正文，只说“如表 1 给出结论”，不写方括号引用。\n\n"
         "# 参考文献\n\n[1] 一条从来没人引用过的文献。\n\n"
@@ -500,7 +527,7 @@ def test_hard_gates(isolated):
     # ③ 图表题带冒号：硬拦截。
     (folder / "paper.md").write_text(
         "---\ntitle: \"门禁探针\"\n---\n\n# 摘要\n\n"
-        "**针对问题 1、**门禁探针摘要，数值 {{claim:s}}。\n\n"
+        "**针对问题一，**门禁探针摘要，数值 {{claim:s}}。\n\n"
         "**关键词：**甲；乙；丙\n\n<!-- cumcm:body -->\n\n# 问题与数据\n\n"
         "图 1：带冒号的图题是硬伤。\n\n"
         "# AI 工具使用声明\n\n本样稿由脚本生成，仅用于门禁测试。\n\n"
@@ -633,7 +660,7 @@ def test_heading_and_caption_style():
     lua = (assets / "layout_lualatex.tex").read_text(encoding="utf-8")
     assert "{\\thesection、}{1em}" in lua and "、\\hspace{1em}" in lua
     template = (assets / "paper-template.md").read_text(encoding="utf-8")
-    assert "**针对问题 1，**" in template and "**针对问题 2，**" in template
+    assert "**针对问题一，**" in template and "**针对问题二，**" in template
     assert "# 问题一……模型建立与求解" in template and "# 问题一：" not in template
     assumptions = template.split("# 模型的假设")[1].split("# 符号说明")[0]
     assumptions = re.sub(r"<!--.*?-->", "", assumptions, flags=re.S)
@@ -678,7 +705,7 @@ def test_ai_and_references(isolated):
     cli(SCRIPTS / "paper.py", path, folder / "claims.json", "--out", folder / "build")
     tex = (folder / "build" / "paper.tex").read_text(encoding="utf-8")
     assert "\\section*{AI 工具使用声明}" in tex
-    assert "\\vspace{\\dimexpr 2pt-\\parskip\\relax}\\section*{参考文献}" in tex
+    assert "\\vspace{\\dimexpr 10pt-\\parskip\\relax}\\section*{参考文献}" in tex
     assert "\\section{参考文献}" not in tex and "\\section{AI" not in tex
     assert "\\begin{cumcmrefs}" in tex and "\\item[{[1]}]" in tex and "\\item[{[2]}]" in tex
     assets = SCRIPTS.parent / "assets"
@@ -699,7 +726,7 @@ def test_ai_and_references(isolated):
         lines = [ln for block in page.get_text("dict")["blocks"] if "lines" in block
                  for ln in block["lines"]]
         head = next(ln for ln in lines
-                    if any("参考文献" in sp["text"] and sp["size"] > 14
+                    if any("参考文献" in sp["text"] and sp["size"] > 13
                            for sp in ln["spans"]))
         body_lines = [ln for ln in lines if ln["bbox"][1] > head["bbox"][3]]
         # 编号标签被 pymupdf 单独成行，剔除后取条目内容行：首行与续行左端应齐平。
@@ -713,9 +740,9 @@ def test_ai_and_references(isolated):
                     if any("本参赛队" in sp["text"] or "支撑材料" in sp["text"]
                            for sp in ln["spans"])]
         gap = head["bbox"][1] - max(ln["bbox"][3] for ln in ai_lines)
-        # 净段前 16pt（14pt beforeskip + 2pt − parskip）；加上标题/正文字体行高开销，
-        # 视觉 bbox 间距实测约 24pt（无注入对照约 22pt），据此校准断言区间。
-        assert 23.0 <= gap <= 26.0, ("AI 声明末行与参考文献标题净距应约 16pt", gap)
+        # 净段前 16pt（6pt beforeskip + 10pt − parskip）；14pt 标题的升降部开销约 3pt，
+        # 视觉 bbox 间距实测约 19.3pt，据此校准断言区间。
+        assert 18.0 <= gap <= 21.0, ("AI 声明末行与参考文献标题净距应约 16pt", gap)
     print("ai statement + references typography: ok")
 
 
@@ -994,6 +1021,7 @@ def main():
                    for hit in pdf_overlap["corpus_matches"])
 
         test_abstract_overflow(isolated)
+        test_typesetting_spec()
         test_layout_audit(isolated)
         test_quality_gate(isolated)
         test_consistency_check(isolated)

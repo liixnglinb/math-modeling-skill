@@ -430,7 +430,8 @@ def pdf_structure(pdf, aux, latex, backend):
         "abstract_keywords_on_page_one": "关键词" in page_one and "关键词" not in page_two,
         # 第 2 页必须直接从“一、问题重述”开始：摘要没有偷跑到正文页，也没有多余空页。
         "body_starts_with_section": body_heading_ok,
-        "body_at_most_30_pages": pages["appendix"] - pages["body"] <= 30,
+        # 正文（不含摘要与附录）硬上限 20 页。
+        "body_at_most_20_pages": pages["appendix"] - pages["body"] <= 20,
         "a4": a4,
         "within_20_megabytes": Path(pdf).stat().st_size <= 20_000_000,
         "empty_pdf_author": not author.strip(),
@@ -448,8 +449,9 @@ def pdf_structure(pdf, aux, latex, backend):
         "no_float_before_appendix": appendix_first.startswith("附录"),
         # 直通 tex 手写 [htbp]/[t]/[b] 会被强制改成 [H]；这条保证没有漏网的浮动体。
         "float_placement_H": not re.search(r"\\begin\{table\}\[(?!H\])", latex),
-        # 首页：标题→“摘 要”≈14pt 间距（顶端差约 32pt），“摘 要”→首行≈10pt（约 27pt）。
-        "abstract_heading_tight": bool(gaps) and 28 <= gaps[0] <= 38 and 22 <= gaps[1] <= 31,
+        # 首页：题目→“摘 要”、摘要→首行各留 1 行（1\baselineskip，实测顶端差约 30/32pt），
+        # 窗口按 26–40pt 卡住“贴太紧”和“空一大块”两种走形。
+        "abstract_heading_tight": bool(gaps) and 26 <= gaps[0] <= 40 and 26 <= gaps[1] <= 40,
         # 只卡下限：留白过多要补内容。贴底（>0.95）不判失败，但会在 warnings 里提示余量不足。
         "abstract_fills_page": fill is not None and (fill >= 0.80 or not long_paper),
     }
@@ -485,7 +487,9 @@ def layout_warnings(tex_text, abstract):
         for row in re.findall(r"^([^\n]*&[^\n]*)\\\\\s*$", block, re.M):
             cells = row.split("&")
             if len(cells) >= 2:
-                symbol = cells[1]
+                # 新版符号表是 3 列（符号 | 意义 | 备注/单位），符号在第 1 列；
+                # 老版 4 列（序号 | 符号 | 含义 | 单位）符号在第 2 列，两种都要兼容。
+                symbol = cells[0] if len(cells) == 3 else cells[1]
                 # 一行两个符号：要么两个 $...$，要么两个 \(...\)，或逗号分隔的数学项。
                 pairs = symbol.count("$") // 2 + symbol.count("\\(")
                 if pairs >= 2:
@@ -495,8 +499,14 @@ def layout_warnings(tex_text, abstract):
                     break
     if abstract and "针对问题" not in abstract:
         warnings.append({"type": "abstract_question_lead",
-                         "note": "摘要每问用加粗的“针对问题 1，”开头（连“针对”一起加粗，中文逗号衔接），"
+                         "note": "摘要每问用加粗的“针对问题一，”开头（连“针对”一起加粗，中文逗号衔接），"
                                  "每问 3–5 行、只留模型+方法+绑定数字；核心模型名与主结论数字适度加粗。"})
+    # 小问编号硬规则：一律中文数字 + 中文逗号（“针对问题一，”），不写“针对问题 1，”。
+    arabic_lead = re.findall(r"针对问题\s*[0-9０-９]+", abstract or "")
+    if arabic_lead:
+        warnings.append({"type": "abstract_question_numbering", "examples": arabic_lead[:4],
+                         "note": "摘要小问编号必须用中文数字：“针对问题一，”“针对问题二，”，"
+                                 "严禁“针对问题 1，/ 针对问题 2，”这种阿拉伯数字写法。"})
     for block in re.findall(r"\\section\{[^}]*模型评价[^}]*\}(.*?)"
                             r"(?=\\section\*?\{|\\clearpage|\\end\{document\})",
                             tex_text, re.S):
@@ -639,11 +649,11 @@ def annotate_tex(tex_text):
     tex_text = re.sub(r"\\begin\{table\}(?:\[[^\]]*\])?", r"\\begin{table}[H]", tex_text)
     ref_pos = tex_text.find(r"\section*{参考文献}")
     if ref_pos >= 0:
-        # AI 声明末行与“参考文献”标题之间净留 16pt：章标题自带 14pt 段前，
-        # 补 2pt 并抵消 parskip，保证净距恰为 16pt（不受模板段距影响）。
+        # AI 声明末行与“参考文献”标题之间净留 16pt：章标题自带 6pt 段前，
+        # 补 10pt 并抵消 parskip，保证净距恰为 16pt（不受模板段距影响）。
         tex_text = tex_text.replace(
             r"\section*{参考文献}",
-            "\\vspace{\\dimexpr 2pt-\\parskip\\relax}\\section*{参考文献}", 1)
+            "\\vspace{\\dimexpr 10pt-\\parskip\\relax}\\section*{参考文献}", 1)
         tex_text = format_references(tex_text)
 
     # pandoc 会在每张表前插 \needspace{5.2cm} 防止表被劈开，但实测它会把
@@ -776,7 +786,9 @@ def format_references(tex_text):
     编号 [1] 左对齐版心左侧，续行与第一行内容左端齐平，编号与内容间 0.8em。
     tex 直通模式手写的 thebibliography 保持原样，不强行转换。
     """
-    head = "\\vspace{\\dimexpr 2pt-\\parskip\\relax}\\section*{参考文献}"
+    # 这里的注入量与 annotate_tex 必须逐字一致（净 16pt = 6pt 段前 + 10pt 补白 − parskip），
+    # 否则 format_references 找不到锚点会静默跳过，参考文献退回 pandoc 裸文本。
+    head = "\\vspace{\\dimexpr 10pt-\\parskip\\relax}\\section*{参考文献}"
     pos = tex_text.find(head)
     if pos < 0:
         return tex_text

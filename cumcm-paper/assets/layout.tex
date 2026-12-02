@@ -18,15 +18,17 @@
 \renewcommand{\thepage}{\the\numexpr\value{page}-1\relax}
 \makeatother
 
-% 1) 正文：宋体小四、西文与数字 Times New Roman、首行缩进两字符、行距 1.25、段间 0。
+% 1) 正文：宋体小四、西文与数字 Times New Roman、首行缩进两字符、单倍行距、段间 0。
 \setlength{\parindent}{2\ccwd}
-\linespread{1.25}
+\linespread{1.0}
 \setlength{\parskip}{0pt}
 \AtBeginDocument{\setlength{\parskip}{0pt}}
 \IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{}
-% 2) 图表题：图注在下、表注在上，黑体五号居中加粗，编号与标题之间空两格（不写冒号）。
+% 2) 图表题：图注在下、表注在上，五号、宋体+Times New Roman 加粗、居中，
+%    编号与标题之间空两格（不写冒号）。font={small,rm,bf} 保证中文走宋体加粗，
+%    不会被 \bfseries 悄悄切到黑体。
 \usepackage{caption}
-\captionsetup{font={small,bf},labelsep=quad,singlelinecheck=true,skip=6pt}
+\captionsetup{font={small,rm,bf},labelsep=quad,singlelinecheck=true,skip=6pt}
 \captionsetup[table]{position=above}
 
 % 2.5) 有序列表（假设条目 1. 2. 3.）：编号首行缩进 2 字符，与正文缩进对齐；
@@ -59,29 +61,29 @@
 \setlength{\LTleft}{0pt}
 \setlength{\LTright}{0pt}
 
-% 4) 标题层级：严格三级，全黑。
-%    一级：中文大写数字加顿号再空 1em（一、␣问题重述），居中、黑体加粗 15pt、段前 14pt 段后 8pt；
-%    二级 5.1 / 三级 5.2.1：左对齐、黑体加粗 12pt（与正文同号）、段前 8/6pt 段后 4/3pt。
+% 4) 标题层级：严格三级，全黑、无缩进、单倍行距、段前段后各 6pt。
+%    一级：中文大写数字加顿号再空 1em（一、␣问题重述），居中、黑体加粗 14pt（四号）；
+%    二级 1.1 / 三级 1.1.1：顶格左对齐、黑体加粗 12pt（小四）。
 \ctexset{
   section={
     name={,、},
     number={\chinese{section}},
     aftername={\hspace{1em}},
-    format={\heiti\fontsize{15}{18}\selectfont\bfseries\centering},
-    beforeskip=14pt,
-    afterskip=8pt
+    format={\heiti\fontsize{14}{16.8}\selectfont\bfseries\centering},
+    beforeskip=6pt,
+    afterskip=6pt
   },
   subsection={
     aftername={\hspace{0.5em}},
     format={\heiti\fontsize{12}{14.4}\selectfont\bfseries\raggedright},
-    beforeskip=8pt,
-    afterskip=4pt
+    beforeskip=6pt,
+    afterskip=6pt
   },
   subsubsection={
     aftername={\hspace{0.5em}},
     format={\heiti\fontsize{12}{14.4}\selectfont\bfseries\raggedright},
     beforeskip=6pt,
-    afterskip=3pt
+    afterskip=6pt
   },
   paragraph={
     format={\heiti\fontsize{12}{14.4}\selectfont\bfseries},
@@ -102,24 +104,24 @@
 }
 
 % 5) 论文大标题：黑体三号（16pt）居中、贴版心顶部，首页不编页码；
-%    标题与“摘 要”间距 14pt，“摘 要”与正文首段 10pt（关键词前的 12pt 由 paper.py 补）。
+%    标题与“摘 要”之间由 \cumcmabstract 的段前 1 行负责（这里不再另加 vskip）。
 % article.cls 的 \maketitle 会在正文后强塞 \thispagestyle{plain}，所以整条重定义，
 % 而不是只改 \@maketitle（否则首页页码去不掉）。
 \makeatletter
 \renewcommand{\maketitle}{%
   \newpage\thispagestyle{empty}%
   \vspace*{-1.78em}%
-  {\centering{\heiti\zihao{3}\@title\par}}%
-  \vskip 14pt}
+  {\centering{\heiti\zihao{3}\@title\par}}}
 \makeatother
 
-% 摘要标题：黑体四号 14pt 居中，不用 \section（那会带 14pt 段前空白）。
-% 摘要正文行距 1.24，收口由 paper.py 在正文标记前补 \par\endgroup。
+% 摘要标题：黑体三号 16pt 加粗居中，字间空一格，段前、段后各 1 行；
+% 摘要正文单倍行距（行间距可结合实际情况微调），收口由 paper.py 在正文标记前补 \par\endgroup。
 \newcommand{\cumcmabstract}{%
   \par\nobreak
-  {\centering{\heiti\zihao{4}\bfseries 摘\hspace{0.5em}要}\par}%
-  \vspace{10pt}%
-  \begingroup\linespread{1.24}\selectfont}
+  \vspace{\baselineskip}%
+  {\centering{\heiti\zihao{3}\bfseries 摘\hspace{1em}要}\par}%
+  \vspace{\baselineskip}%
+  \begingroup\linespread{1.0}\selectfont}
 
 % 6) 正文强调（\textbf）沿用宋体加粗而非换黑体：与 Word 出稿的国赛论文一致，
 %    避免整页 12pt 正文里夹黑体字显得“一块一块发粗”。
