@@ -146,6 +146,13 @@ def test_typesetting_spec():
            "$\\Omega$, $R_0$ & 两个符号挤一行 & — \\\\\n\\end{longtable}\n\\clearpage\n")
     assert "symbol_row_packed" in {item["type"] for item in paper.layout_warnings(tex, "")}, \
         "3 列符号表也必须检测到一行多符号"
+    # 问题重述/问题提出的小问列举：加粗中文数字 + 1 个全角空格，不许（1）（2）。
+    template = (SCRIPTS.parent / "assets" / "paper-template.md").read_text(encoding="utf-8")
+    assert "**问题一**\u3000" in template and "**问题二**\u3000" in template, "模板小问列举必须是中文数字+全角空格"
+    assert "（1）问题" not in template and "**问题一：**" not in template
+    writing = (SCRIPTS.parent / "references" / "writing.md").read_text(encoding="utf-8")
+    assert "小问列举格式" in writing and "**问题一**\u3000" in writing
+    assert "**问题一**\u3000" in (SCRIPTS.parent / "SKILL.md").read_text(encoding="utf-8")
     print("typesetting spec (single spacing / 14pt headings / 3-col symbols / 20 pages): ok")
 
 
