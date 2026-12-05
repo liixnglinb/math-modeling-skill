@@ -100,14 +100,8 @@ def read_json(path):
 # 改成弯引号后 pandoc 会把它们当正文引号排进标题，封面间距立刻跑偏。
 QUOTE_PROTECTED = re.compile(
     r"\A---[ \t]*\n.*?\n---[ \t]*(?:\n|\Z)"
-    r"|```.*?```|`[^`\n]+`|\$\$.*?\$\$|(?<!\$)\$[^$\n]+\$(?!\$)|\\\(.*?\\\)", re.S)
-
-
-def _pair_quotes(segment):
-    # 错配的右引号对 ”...“ 先纠正，再处理成对 ASCII 直引号 "..."。
-    segment = re.sub(r"”([^”“\n]{1,200}?)“", r"“\1”", segment)
-    segment = re.sub(r'"([^"\n]{1,200}?)"', r"“\1”", segment)
-    return segment
+    r"|^(?P<fence>`{3,}|~{3,})[^\n]*\n.*?^(?P=fence)[ \t]*(?=\n|\Z)"
+    r"|`[^`\n]+`|\$\$.*?\$\$|(?<!\$)\$[^$\n]+\$(?!\$)|\\\(.*?\\\)", re.S | re.M)
 
 
 def _map_unprotected(text, fn):
@@ -123,13 +117,17 @@ def _map_unprotected(text, fn):
 
 def normalize_quotes(text):
     """返回 (规范化文本, 告警列表)。代码块、行内代码、公式内的引号一律不动。"""
-    result = _map_unprotected(text, _pair_quotes)
+    # 保持字符位置和换行，让一对正文引号可以跨行内代码而不会配到下一处引用。
+    masked = QUOTE_PROTECTED.sub(lambda match: re.sub(r"[^\n]", " ", match.group()), text)
+    chars = list(text)
+    for pair in re.finditer(r'“[^”“\n]*”|”[^”“\n]+“|"[^"\n]{1,200}"', masked):
+        chars[pair.start()], chars[pair.end() - 1] = "“", "”"
     warnings = []
-    if "「" in result or "」" in result:
+    if "「" in masked or "」" in masked:
         warnings.append({"type": "quote_style_mixed",
                          "note": "正文混用直角引号「」：全篇统一为中文弯引号“”，"
                                  "paper.py 只自动配对直引号，直角引号请手工替换。"})
-    return result, warnings
+    return "".join(chars), warnings
 
 
 def style_captions_markdown(text):
@@ -921,19 +919,28 @@ def continued_footer(tex_text):
     spec = re.compile(r"\\begin\{longtable\}\[\]\{@\{\\hspace\{1\.2em\}"
                       r"\\extracolsep\{\\fill\}\}([lcr|]+)@\{\\hspace\{1\.2em\}\}\}")
     pattern = re.compile(r"\\bottomrule\\noalign\{\}(\s*)\\endlastfoot")
-    pieces, last = [], 0
-    for match in pattern.finditer(tex_text):
-        columns = spec.findall(tex_text[:match.start()])
-        # 列数按列声明里的 l/c/r 个数算（两列对偶表多一段 ||，混合对齐也不能少数一列）。
-        n = len(re.findall(r"[lcr]", columns[-1])) if columns else 1
-        ws = match.group(1)
-        pieces.append(tex_text[last:match.start()])
-        pieces.append("\\bottomrule\\noalign{}" + ws +
-                      "\\multicolumn{" + str(n) + "}{r}{\\small 续下页}\\\\\n"
-                      "\\endfoot\n\\bottomrule\\noalign{}" + ws + "\\endlastfoot")
-        last = match.end()
-    pieces.append(tex_text[last:])
-    return "".join(pieces)
+
+    def add_footer(match):
+        table = match.group()
+        standard = spec.match(table)
+        if standard:
+            columns = len(re.findall(r"[lcr]", standard[1]))
+        else:
+            # Pandoc 对较长的索引表写出带 \arraybackslash 的固定宽度 p 列。
+            declaration = table.partition(r"\toprule")[0]
+            columns = len(re.findall(r"\\arraybackslash\}p\{", declaration))
+        if not columns:
+            return table
+
+        def continued(footer):
+            ws = footer[1]
+            return ("\\bottomrule\\noalign{}" + ws +
+                    f"\\multicolumn{{{columns}}}{{r}}{{\\small 续下页}}\\\\\n"
+                    "\\endfoot\n\\bottomrule\\noalign{}" + ws + "\\endlastfoot")
+
+        return pattern.sub(continued, table, count=1)
+
+    return TABLE.sub(add_footer, tex_text)
 
 
 def format_references(tex_text):
@@ -990,8 +997,8 @@ def normalize_headings(tex_text):
 
     def section(match):
         title = HEADING_NUMBER.sub("", match.group(2)).strip()
-        # “问题一：模型建立与求解” → “问题一模型建立与求解”：一级标题里不留冒号。
-        title = re.sub(r"(问题[一二三四五六七八九十\d]+)\s*[：:]\s*", r"\1", title)
+        if match.group(1) == "section":
+            title = re.sub(r"^(问题[一二三四五六七八九十\d]+)\s*[：:]\s*", r"\1：", title)
         return f"\\{match.group(1)}{{{title}}}"
 
     tex_text = re.sub(r"\\(section|subsection|subsubsection)\{([^{}]*)\}", section, tex_text)

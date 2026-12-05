@@ -1,0 +1,58 @@
+\documentclass[UTF8,scheme=plain,zihao=-4,a4paper]{ctexart}
+\usepackage[margin=25mm]{geometry}
+\usepackage{array,booktabs,tabularx}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[C]{\small 第 \thepage\ 页}
+\renewcommand{\headrulewidth}{0pt}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{4pt}
+\setlength{\tabcolsep}{5pt}
+\setlength{\heavyrulewidth}{0.8pt}
+\setlength{\lightrulewidth}{0.48pt}
+\renewcommand{\arraystretch}{1.28}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\detailsection}[1]{%
+  \par\addvspace{13pt}%
+  {\centering\fontsize{13}{16}\selectfont\bfseries #1\par}%
+  \nobreak\vspace{5pt}}
+
+\begin{document}
+{\centering\fontsize{20}{26}\selectfont AI 工具使用详情\par}
+\vspace{9pt}
+
+\detailsection{一、所用 AI 工具名称、版本或型号}
+
+\noindent\begin{tabularx}{\linewidth}{@{\hspace{5pt}}c l l L l@{\hspace{5pt}}}
+\toprule
+序号 & 工具名称 & 版本或型号 & 开发机构 & 使用日期 \\
+\midrule
+1 & 〔工具名称〕 & 〔版本或型号〕 & 〔开发机构〕 & 〔实际日期〕 \\
+\bottomrule
+\end{tabularx}
+
+\detailsection{二、具体使用目的和环节}
+
+\noindent\begin{tabularx}{\linewidth}{@{\hspace{5pt}}c >{\raggedright\arraybackslash}p{.27\linewidth} L l@{\hspace{5pt}}}
+\toprule
+序号 & 使用环节 & 使用目的 & 所用工具 \\
+\midrule
+1 & 〔实际使用环节〕 & 〔实际用途〕 & 〔工具名称〕 \\
+\bottomrule
+\end{tabularx}
+
+\detailsection{三、主要提示方式与使用过程}
+
+〔根据实际记录概述提供给工具的任务、具体辅助及团队在关键步骤的参与。〕
+
+\detailsection{四、采纳、人工修改和核验情况}
+
+\noindent\begin{tabularx}{\linewidth}{@{\hspace{5pt}}c l L@{\hspace{5pt}}}
+\toprule
+序号 & 所用工具 & 采纳、人工修改和核验情况 \\
+\midrule
+1 & 〔工具名称〕 & 〔记录采用了哪些内容、人工如何修改以及实际完成的核验。〕 \\
+\bottomrule
+\end{tabularx}
+\end{document}

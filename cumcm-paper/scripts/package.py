@@ -58,6 +58,10 @@ AI_WORDING = re.compile(
     r"generated (?:by|with)|auto[- ]?generated|ai[- ]?generated", re.I)
 # Official, mandated wording that must NOT be treated as a leak.
 OFFICIAL_AI = re.compile(r"AI\s*工具使用(声明|详情|说明|记录|情况)|AI\s*使用(声明|详情|说明)")
+AI_STATEMENT_SECTION = re.compile(
+    r"^AI[ \t]*工具使用声明[ \t]*\n(?P<body>.*?)(?=^参考文献[ \t]*$)", re.M | re.S)
+AI_STATEMENT = re.compile(
+    r"本参赛队在竞赛过程中(?:使用了AI工具，主要用于[^。]{1,80}，详细使用情况见支撑材料。|未使用任何AI工具。)")
 # Files the rules explicitly require us to submit: their names/labels may legitimately say "AI".
 AI_DISCLOSURE_WHITELIST = {"AI工具使用详情.pdf", "ai-use-log.md"}
 TEXT_SUFFIX = {".py", ".md", ".txt", ".csv", ".json", ".tex", ".dot"}
@@ -72,17 +76,22 @@ def ai_matches(text):
     return [*AI_WORDING.finditer(text), *AI_BARE.finditer(text), *GPT_BARE.finditer(text)]
 
 
-def scan_text(text, identity):
+def scan_text(text, identity, *, paper=False):
     hits = []
+    statement = AI_STATEMENT_SECTION.search(text) if paper else None
+    if statement and not AI_STATEMENT.fullmatch(re.sub(r"\s+", "", statement["body"])):
+        statement = None
     for match in ai_matches(text):
-        line_start = text.rfind("\n", 0, match.start())
+        if statement and match.re == AI_BARE and statement.start("body") <= match.start() < statement.end("body"):
+            continue
+        line_start = text.rfind("\n", 0, match.start()) + 1
         line = text[line_start:match.end() + 40]
         if OFFICIAL_AI.search(line):
             continue  # the mandated declaration is legitimate
         hits.append(("ai_wording", match.group(), line.strip()[:80]))
     for word in identity:
         for match in re.finditer(re.escape(word), text):
-            line_start = text.rfind("\n", 0, match.start())
+            line_start = text.rfind("\n", 0, match.start()) + 1
             hits.append(("identity", word, text[line_start:match.end() + 40].strip()[:80]))
     return hits
 
@@ -270,7 +279,7 @@ def main():
     text, meta = pdf_text_and_meta(submit_paper)
     if meta.get("author", "").strip():
         findings.append(("anonymity", "PDF author 元数据", meta["author"]))
-    for kind, value, ctx in scan_text(text, identity):
+    for kind, value, ctx in scan_text(text, identity, paper=True):
         findings.append((kind, "参赛论文.pdf", ctx))
     # 元数据也要查：Creator/Producer 里常留下工具名或“最终版”字样。
     for field in META_FIELDS:

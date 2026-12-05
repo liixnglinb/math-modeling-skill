@@ -547,6 +547,9 @@ def test_quote_normalization():
     assert not warnings
     text, _ = mod.normalize_quotes("错配的右引号”你好“必须纠正。")
     assert "“你好”" in text, text
+    adjacent = "从“会员差异”转向“包含 `规则` 的细分分析”，再到”投放方案“。"
+    text, _ = mod.normalize_quotes(adjacent)
+    assert text == adjacent.replace("”投放方案“", "“投放方案”"), text
     protected = '行内 `"code"` 不动。\n\n```python\ns = "raw"\n```\n\n公式 $"x"$ 也不动。'
     text, _ = mod.normalize_quotes(protected)
     assert text == protected, text
@@ -908,13 +911,13 @@ def test_cross_platform_fallbacks(isolated):
 
 
 def test_heading_and_caption_style():
-    """一级标题去冒号+1em 空格；图表题五号加粗居中；摘要逗号引导；假设 1. 2. 3. 编号。"""
+    """保留指定的小问章分隔符，并核对图表题、摘要及假设样式。"""
     import importlib.util
     spec = importlib.util.spec_from_file_location("paper_style", SCRIPTS / "paper.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    out = mod.normalize_headings("\\section{问题一：模型建立与求解}\\label{x}")
-    assert "\\section{问题一模型建立与求解}" in out, out
+    out = mod.normalize_headings("\\section{五、 问题一: 模型建立与求解}\\label{x}")
+    assert "\\section{问题一：模型建立与求解}" in out, out
     cap = mod.style_captions_markdown("表 1  符号表\n\n| a |\n| --- |\n| 1 |\n")
     assert "\\centering\\small\\bfseries 表 1\\hspace{1em}符号表" in cap, cap
     assert "```{=latex}" in cap, cap
@@ -949,6 +952,28 @@ def test_continued_footer():
     assert "\\endfoot" in out, out
     lastfoot = out.split("\\endfoot")[1].split("\\endlastfoot")[0]
     assert "续下页" not in lastfoot, "末页底线不许带续下页"
+    fixed_width = tex.replace(
+        "lll@{}}",
+        "\n  >{\\raggedright\\arraybackslash}p{.46\\linewidth}"
+        "\n  >{\\raggedright\\arraybackslash}p{.54\\linewidth}@{}}",
+    ).replace("甲 & 乙 & 丙", "文件名 & 功能描述").replace("1 & 2 & 3", "solve.py & 求解入口")
+    _, appendix_table = mod.annotate_tex(tex + fixed_width).split("\\end{longtable}", 1)
+    assert "\\multicolumn{2}{r}{\\small 续下页}" in appendix_table, appendix_table
+
+
+def test_package_ai_statement():
+    """跨行的标准声明可以通过，正文中同样的裸缩写仍会被检查。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("package_statement", SCRIPTS / "package.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sentence = ("本参赛队在竞赛过程中使用了 AI 工具，主要用于代码实现与实验运行、\n"
+                "参考文献核查、工作台账整理和论文数值同步，详细使用情况见支撑材料。")
+    disclosure = "AI 工具使用声明\n" + sentence + "\n参考文献\n"
+    assert mod.scan_text(disclosure, [], paper=True) == []
+    assert mod.scan_text(sentence, [], paper=True)
+    branded = disclosure.replace("代码实现与实验运行", "使用 OpenAI 协助代码实现")
+    assert mod.scan_text(branded, [], paper=True)
 
 
 def test_ai_and_references(isolated):
@@ -1317,6 +1342,7 @@ def main():
         test_engine_fallback(isolated)
         test_package_minimal(isolated, opt)
         test_package_whitelist(isolated, opt)
+        test_package_ai_statement()
         env = json.loads(cli(SCRIPTS / "env_check.py", "--json"))
         backend = next(c for c in env["checks"] if c["name"] == "flowchart_backend")
         assert backend["detail"].startswith(("html", "tikz")), backend
