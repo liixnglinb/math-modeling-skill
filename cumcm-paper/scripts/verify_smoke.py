@@ -3,7 +3,7 @@
 链路顺序：
   env_check.py → workflow.py（express：init/complete 1-8）→ quality_gate.py
   → consistency_check.py → paper.py（无 LaTeX 记 SKIP）→ workflow complete 9
-  → package.py
+  → package.py → verify_submission.py
 
 用法：
   python scripts/verify_smoke.py            # 跑一遍，结束后清理临时目录
@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -185,9 +186,18 @@ def step_delivery(project):
 def step_package(project, keep):
     desktop = Path(tempfile.mkdtemp(prefix="cumcm-smoke-desktop-"))
     result = run([SCRIPTS / "package.py", project, "--desktop", desktop], ROOT)
-    ok = result.returncode == 0 and (desktop / "参赛作品" / "参赛论文.pdf").is_file()
+    folder = desktop / "参赛作品"
+    ok = result.returncode == 0 and (folder / "参赛论文.pdf").is_file()
     if ok:
         record("PASS", "package.py 打包", str(desktop))
+        bundle = desktop / "参赛作品.zip"
+        with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as archive:
+            for item in folder.iterdir():
+                archive.write(item, item.relative_to(desktop).as_posix())
+        result = run([SCRIPTS / "verify_submission.py", bundle, "--compare-with", folder], ROOT)
+        ok = result.returncode == 0
+        record("PASS" if ok else "FAIL", "verify_submission.py 实际交付包",
+               bundle.name if ok else tail(result.stdout + result.stderr))
     else:
         record("FAIL", "package.py 打包", tail(result.stdout + result.stderr))
     if not keep:

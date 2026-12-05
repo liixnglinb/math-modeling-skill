@@ -28,6 +28,9 @@ import zipfile
 from pathlib import Path
 
 MAX_BYTES = 20_000_000
+PAPER_NAME = "参赛论文.pdf"
+SUPPORT_NAME = "支撑材料.zip"
+AI_DETAIL_NAME = "AI工具使用详情.pdf"
 # 支撑材料.zip 一级大文件夹强制纯中文（二级及以下子目录与文件名不限中英文）。
 TOP_FOLDER_ZH = {"src": "源程序", "results": "计算结果", "figures": "论文图表", "data": "自查数据"}
 # 过程与审稿文件：白名单打包的强制排除项，一律不进支撑材料。
@@ -53,17 +56,19 @@ LOCAL_PATH = re.compile(r"(?:[A-Za-z]:[\\/]+Users[\\/]+|/Users/|/home/)[^\\/\s\"
 # AI tool names / machine phrasing that should not linger in the submission.
 AI_WORDING = re.compile(
     r"chatgpt|gpt-[34]|openai|claude|anthropic|copilot|gemini|deepseek|kimi|"
-    r"豆包|doubao|文心一言|通义千问|cursor|as an ai|large language model|"
+    r"豆包|doubao|文心一言|通义千问|(?<![A-Za-z0-9_])cursor(?![A-Za-z0-9_])|"
+    r"as an ai|large language model|"
     r"作为一个(?:ai|语言模型)|由人工智能生成|本文由ai|"
     r"generated (?:by|with)|auto[- ]?generated|ai[- ]?generated", re.I)
 # Official, mandated wording that must NOT be treated as a leak.
 OFFICIAL_AI = re.compile(r"AI\s*工具使用(声明|详情|说明|记录|情况)|AI\s*使用(声明|详情|说明)")
 AI_STATEMENT_SECTION = re.compile(
-    r"^AI[ \t]*工具使用声明[ \t]*\n(?P<body>.*?)(?=^参考文献[ \t]*$)", re.M | re.S)
+    r"^[ \t]*AI[ \t]*工具使用声明[ \t]*\n(?P<body>.*?)(?=^[ \t]*参考文献[ \t]*$)", re.M | re.S)
 AI_STATEMENT = re.compile(
-    r"本参赛队在竞赛过程中(?:使用了AI工具，主要用于[^。]{1,80}，详细使用情况见支撑材料。|未使用任何AI工具。)")
+    r"本参赛队在竞赛过程中(?:"
+    r"(?P<used>使用了AI工具，主要用于[^。]{1,80}，详细使用情况见支撑材料。)|未使用任何AI工具。)")
 # Files the rules explicitly require us to submit: their names/labels may legitimately say "AI".
-AI_DISCLOSURE_WHITELIST = {"AI工具使用详情.pdf", "ai-use-log.md"}
+AI_DISCLOSURE_WHITELIST = {AI_DETAIL_NAME, "ai-use-log.md"}
 TEXT_SUFFIX = {".py", ".md", ".txt", ".csv", ".json", ".tex", ".dot"}
 META_FIELDS = ("author", "creator", "producer", "title", "subject", "keywords")
 # 裸缩写单独查：AI 只认大写（代码里的变量 ai 不算），gpt 大小写都算（solver_gpt.py 就是痕迹）。
@@ -76,11 +81,19 @@ def ai_matches(text):
     return [*AI_WORDING.finditer(text), *AI_BARE.finditer(text), *GPT_BARE.finditer(text)]
 
 
+def paper_ai_statement(text):
+    """Return the recognized section and its declared usage, valid wording only."""
+    section = AI_STATEMENT_SECTION.search(text)
+    if section:
+        wording = AI_STATEMENT.fullmatch(re.sub(r"\s+", "", section["body"]))
+        if wording:
+            return section, "used" if wording["used"] else "unused"
+    return None, None
+
+
 def scan_text(text, identity, *, paper=False):
     hits = []
-    statement = AI_STATEMENT_SECTION.search(text) if paper else None
-    if statement and not AI_STATEMENT.fullmatch(re.sub(r"\s+", "", statement["body"])):
-        statement = None
+    statement = paper_ai_statement(text)[0] if paper else None
     for match in ai_matches(text):
         if statement and match.re == AI_BARE and statement.start("body") <= match.start() < statement.end("body"):
             continue
@@ -96,21 +109,22 @@ def scan_text(text, identity, *, paper=False):
     return hits
 
 
-def pdf_text_and_meta(path):
+def pdf_text_and_meta(path, *, page_separator="\n"):
     """读 PDF 正文与元数据：优先 PyMuPDF，没装时退回 poppler 的 pdftotext/pdfinfo。"""
     try:
         import pymupdf
         with pymupdf.open(path) as doc:
-            text = "\n".join(page.get_text() for page in doc)
+            text = page_separator.join(page.get_text() for page in doc)
             meta = {k: v for k, v in (doc.metadata or {}).items() if v}
         return text, meta
     except ImportError:
         import subprocess
         text_res = subprocess.run(
-            ["pdftotext", str(path), "-"], capture_output=True, text=True, check=False)
+            ["pdftotext", "-enc", "UTF-8", str(path), "-"],
+            capture_output=True, encoding="utf-8", errors="replace", check=False)
         text = text_res.stdout if text_res.returncode == 0 else ""
         info_res = subprocess.run(
-            ["pdfinfo", str(path)], capture_output=True, text=True, check=False)
+            ["pdfinfo", str(path)], capture_output=True, encoding="utf-8", errors="replace", check=False)
         meta = {}
         if info_res.returncode == 0:
             for line in info_res.stdout.splitlines():
@@ -160,7 +174,9 @@ def support_exclusion_reason(rel):
         return "过程稿"
     if name.endswith(".png") and name.startswith("_"):
         return "调试图"
-    if Path(name).suffix.lower() in INTERMEDIATE_SUFFIX:
+    suffix = Path(name).suffix.lower()
+    if suffix in INTERMEDIATE_SUFFIX or (
+            parts[0] in {"figures", TOP_FOLDER_ZH["figures"]} and suffix not in {".png", ".pdf"}):
         return "制图中间文件（只交成图）"
     if RAW_DATA_NAME.match(name):
         return "赛题原始附件"
@@ -181,8 +197,9 @@ def collect_support(project):
     files.extend(project.glob("*.py"))
     if (project / "results.json").is_file():
         files.append(project / "results.json")
-    if (project / "AI工具使用详情.pdf").is_file():
-        files.append(project / "AI工具使用详情.pdf")
+    ai_detail = project / AI_DETAIL_NAME
+    if ai_detail.is_file():
+        files.append(ai_detail)
     kept, skipped = [], []
     for f in sorted(set(files)):
         rel = f.relative_to(project).as_posix()
@@ -232,6 +249,16 @@ def main():
     if not paper.is_file():
         parser.exit(2, f"Missing compiled paper: {paper}\nRun paper.py first.\n")
 
+    support_files, support_skipped = collect_support(project)
+    support_entries = {}
+    for path in support_files:
+        arcname = support_arcname(path.relative_to(project).as_posix())
+        key = arcname.casefold()
+        if key in support_entries:
+            _, previous = support_entries[key]
+            parser.exit(2, f"支撑材料内路径重复 {arcname}（{previous}、{path}）\n")
+        support_entries[key] = (arcname, path)
+
     submit = desktop / "参赛作品"
     archive = desktop / "建模过程存档"
     for folder in (submit, archive):
@@ -243,19 +270,16 @@ def main():
     findings = []
 
     # 1. Submission copy: paper PDF.
-    submit_paper = submit / "参赛论文.pdf"
+    submit_paper = submit / PAPER_NAME
     shutil.copyfile(paper, submit_paper)
 
     # 2. Supporting materials zip：白名单收集 + 一级大文件夹纯中文映射。
-    support_files, support_skipped = collect_support(project)
-    has_ai_detail = any(f.name == "AI工具使用详情.pdf" for f in support_files)
-    zip_path = submit / "支撑材料.zip"
+    has_ai_detail = any(arcname == AI_DETAIL_NAME for arcname, _ in support_entries.values())
+    zip_path = submit / SUPPORT_NAME
     manifest = []
     if support_files:
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-            for f in support_files:
-                rel = f.relative_to(project).as_posix()
-                arcname = support_arcname(rel)
+            for arcname, f in support_entries.values():
                 z.write(f, arcname)
                 manifest.append({"name": arcname, "bytes": f.stat().st_size})
         manifest.sort(key=lambda item: item["name"])
@@ -289,8 +313,11 @@ def main():
         hit = ai_matches(value) or re.search(r"final|最终版|最终稿", value, re.I)
         if hit:
             findings.append(("metadata", f"PDF {field}", value[:80]))
-    if not OFFICIAL_AI.search(text):
-        findings.append(("review", "AI 使用声明", "论文参考文献前未找到 AI 工具使用声明，请按当届规则补上"))
+    _, declared_ai = paper_ai_statement(text)
+    if declared_ai is None:
+        findings.append(("review", "AI 使用声明", "论文参考文献前未识别到模板声明，请按当届规则核对"))
+    elif declared_ai == "unused" and has_ai_detail:
+        findings.append(("review", AI_DETAIL_NAME, "论文声明未使用 AI，但支撑材料有详情文件，请核对实际分工"))
 
     # 文件名与目录名也要查（官方要求的 AI 披露文件走白名单）：
     # AI/工具名、assistant/prompt/generated、v1/v2/final/最终版 等非专业命名一律拦截。
@@ -309,12 +336,8 @@ def main():
                                  f"路径成分“{part}”带 AI/非专业命名，提交前改名"))
                 break
 
-    for f in support_files:
-        rel = f.relative_to(project).as_posix()
-        arcname = support_arcname(rel)
-        if f.name in AI_DISCLOSURE_WHITELIST:
-            continue
-        if f.suffix.lower() in TEXT_SUFFIX:
+    for arcname, f in support_entries.values():
+        if f.suffix.lower() in TEXT_SUFFIX and f.name not in AI_DISCLOSURE_WHITELIST:
             content = f.read_text(encoding="utf-8", errors="replace")
             for kind, value, ctx in scan_text(content, identity):
                 findings.append((kind, f"支撑材料/{arcname}", ctx))
@@ -338,9 +361,8 @@ def main():
                 if ai_matches(value) or FILENAME_BAD.search(value) or any(
                         w in value for w in identity):
                     findings.append(("metadata", f"支撑材料/{arcname} 的 {field}", value[:80]))
-    if not has_ai_detail:
-        findings.append(("review", "AI工具使用详情.pdf",
-                         "支撑材料未含此文件；若使用了 AI，按官方规定必须包含，否则可能取消资格"))
+    if not has_ai_detail and declared_ai != "unused":
+        findings.append(("review", AI_DETAIL_NAME, "如实际使用了 AI，请在支撑材料根目录附使用详情"))
 
     # 5. Report.
     report = {

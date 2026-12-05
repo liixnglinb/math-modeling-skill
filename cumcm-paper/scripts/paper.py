@@ -47,6 +47,8 @@ NUMBER_LABEL = re.compile(r"(?:图|表|式|问题|问|第|章|节|版本|Q|v)\s*
 RESULT_CUE = re.compile(r"(元|万元|kWh|kW|km|kg|小时|分钟|秒|毫秒|误差|耗时|费用|成本|"
                         r"降幅|提升|节省|节约|准确|覆盖|收益|得分|评分|利润)")
 GIVEN_CUE = re.compile(r"题给|题目|已知|给定|设定|常数|上限|下限|额定")
+SAMPLING_SETTING = re.compile(
+    r"按\s*\d+(?:\.\d+)?\s*%\s*的比例\s*(?:不放回|有放回|重复|随机)*抽样")
 MATH_CONSTANTS = {"3.14", "3.1416", "3.14159", "3.1415926", "2.718", "2.71828",
                   "1.414", "1.41421", "0.618", "1.618", "9.8", "9.81"}
 
@@ -55,11 +57,12 @@ def handwritten_numbers(text):
     """返回疑似未绑定的结果数字 [{value, context}]。
 
     先去掉 claim 绑定、公式、区间与模糊值，再按语境过滤：
-    编号/年份/常数/题给设定跳过；小数与百分比一律保留；
+    编号/年份/常数/题给设定跳过；其余小数与百分比结合语境保留；
     裸整数只有带单位或结果词（费用/误差/降幅……）才算漏绑。
     """
     body = CLAIM.sub("", text)
     body = re.sub(r"\$[^$]*\$|\\\[.*?\\\]", "", body)
+    body = SAMPLING_SETTING.sub("按预设比例抽样", body)
     body = re.sub(r"\d+(?:\.\d+)?\s*%?\s*[–—~\-至到]\s*\d+(?:\.\d+)?\s*%?", "", body)
     body = re.sub(r"[约±<>≤≥]\s*\d+(?:\.\d+)?\s*%?", "", body)
     hits = []
@@ -576,8 +579,8 @@ def layout_warnings(tex_text, abstract):
     for spec in specs:
         if spec.count("c") >= 5:
             warnings.append({"type": "table_many_c_columns", "columns": spec,
-                             "note": "5 个以上 c 列会把文字列挤成一字宽：长表头用 \\makecell 折两行，"
-                                     "第一列给 p{0.28\\linewidth}，表内降到 \\small。"})
+                             "note": "请在成品 PDF 核对宽表的对齐、换行和首列宽度。"
+                                     "文字受挤压时再缩短或分行表头，必要时分配列宽。"})
             break
     stray = [number for number, line in enumerate(tex_text.splitlines(), 1)
              if "\\noindent" in line and "关键词" not in line]
@@ -799,17 +802,20 @@ def annotate_tex(tex_text):
     tex_text = re.sub(r"\\begin\{table\}(?:\[[^\]]*\])?", r"\\begin{table}[H]", tex_text)
     ref_pos = tex_text.find(r"\section*{参考文献}")
     if ref_pos >= 0:
-        # AI 声明末行与“参考文献”标题之间净留 16pt：章标题自带 6pt 段前，
-        # 补 10pt 并抵消 parskip，保证净距恰为 16pt（不受模板段距影响）。
+        # 在章标题默认的 9pt 段前留白之外补 7pt，并抵消段距。
         tex_text = tex_text.replace(
             r"\section*{参考文献}",
-            "\\vspace{\\dimexpr 10pt-\\parskip\\relax}\\section*{参考文献}", 1)
+            "\\vspace{\\dimexpr 7pt-\\parskip\\relax}\\section*{参考文献}", 1)
         tex_text = format_references(tex_text)
 
     # pandoc 会在每张表前插 \needspace{5.2cm} 防止表被劈开，但实测它会把
     # 明明放得下的符号表整块顶到下一页，留下大半页空白（国奖稿不允许）。
     # longtable 自带 \endhead 会续排表头，撕开也比留白页好看，故整段删掉。
     tex_text = re.sub(r"\\needspace\{[^}]*\}", "", tex_text)
+    # 在符号章标题前给引导语、表题、表头和首行预留位置，长表仍可续页。
+    tex_text = tex_text.replace(
+        r"\section{符号说明}",
+        "\\ifdefined\\Needspace\\Needspace{8\\baselineskip}\\fi\n\\section{符号说明}", 1)
     # 三线表：横线顶满版心，但首列左侧与末列右侧留对称 1.2em 内边距，
     # 文字不贴横线两端；\extracolsep{\fill} 把中间列拉开撑满版心。
     tex_text = tex_text.replace(

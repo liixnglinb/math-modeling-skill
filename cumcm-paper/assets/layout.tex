@@ -70,17 +70,17 @@
 \setlength{\LTleft}{0pt}
 \setlength{\LTright}{0pt}
 
-% 4) 标题层级：严格三级，全黑、无缩进、单倍行距、段前段后各 6pt。
-%    一级：中文大写数字加顿号再空 1em（一、␣问题重述），居中、黑体加粗 14pt（四号）；
+% 4) 标题层级：三级，全黑、无缩进、单倍行距。
+%    一级居中黑体 15pt，顿号后留 0.25em，段前段后各 9pt。
 %    二级 1.1 / 三级 1.1.1：顶格左对齐、黑体加粗 12pt（小四）。
 \ctexset{
   section={
     name={,、},
     number={\chinese{section}},
-    aftername={\hspace{1em}},
-    format={\heiti\fontsize{14}{16.8}\selectfont\bfseries\centering},
-    beforeskip=6pt,
-    afterskip=6pt
+    aftername={\hspace{0.25em}},
+    format={\heiti\fontsize{15}{18}\selectfont\bfseries\centering},
+    beforeskip=9pt,
+    afterskip=9pt
   },
   subsection={
     aftername={\hspace{0.5em}},

@@ -138,7 +138,7 @@
 \renewcommand{\thepage}{\the\numexpr\value{page}-1\relax}
 \makeatother
 
-% --- 标题层级：一级中文数字加顿号居中 14pt；二三级 12pt 顶格左对齐 ---------------
+% --- 标题层级：一级中文数字加顿号居中 15pt；二三级 12pt 顶格左对齐 ---------------
 % article 没有 ctex 的 \chinese，用 \ifcase 映射 1–15，超出范围退回阿拉伯数字。
 \newcommand{\cumcmcn}[1]{\ifcase#1\or 一\or 二\or 三\or 四\or 五\or 六\or 七\or 八\or
   九\or 十\or 十一\or 十二\or 十三\or 十四\or 十五\else\arabic{#1}\fi}
@@ -154,35 +154,35 @@
 % pandoc 的 article 模板会把 secnumdepth 压到 -\maxdimen，这里恢复三级编号。
 \setcounter{secnumdepth}{3}
 % 精简容器可能连 titlesec 都没有：有则用 titlesec，无则用 \@startsection
-% 兜底实现完全相同的层级样式（一级 14pt 居中带顿号；二三级 12pt 纯黑顶格左对齐）。
+% 兜底实现相同的层级样式（一级 15pt 居中带顿号；二三级 12pt 纯黑顶格左对齐）。
 % 注意用 \newif 而不是 \IfFileExists 包住兜底代码：后者会把分支当宏体吸收，
 % 兜底里的 #1 会触发 “Illegal parameter number”。
 \newif\ifcumcmTitlesec
 \IfFileExists{titlesec.sty}{\cumcmTitlesectrue}{\cumcmTitlesecfalse}
 \ifcumcmTitlesec
 \usepackage{titlesec}
-\titleformat{\section}{\centering\heiti\fontsize{14}{16.8}\selectfont\bfseries}{\thesection、}{1em}{}
+\titleformat{\section}{\centering\heiti\fontsize{15}{18}\selectfont\bfseries}{\thesection、}{0.25em}{}
 \titleformat{\subsection}{\heiti\fontsize{12}{14.4}\selectfont\bfseries}{\thesubsection}{0.6em}{}
 \titleformat{\subsubsection}{\heiti\fontsize{12}{14.4}\selectfont\bfseries}{\thesubsubsection}{0.6em}{}
 \titleformat{\paragraph}[runin]{\heiti\fontsize{12}{14.4}\selectfont\bfseries}{\theparagraph}{0.5em}{}
-\titlespacing{\section}{0pt}{6pt}{6pt}
+\titlespacing{\section}{0pt}{9pt}{9pt}
 \titlespacing{\subsection}{0pt}{6pt}{6pt}
 \titlespacing{\subsubsection}{0pt}{6pt}{6pt}
 \titlespacing{\paragraph}{\parindent}{3pt}{0.5em}
 \else
 \makeatletter
-% 编号后缀：一级“一、”再空 1em，二三级编号后留 0.6em，与 titlesec 分支一致。
+% 一级顿号后留 0.25em，二三级编号后留 0.6em，与 titlesec 分支一致。
 % 必须 \protected：\@sect 会在 \protected@edef 里展开 \@seccntformat，
 % 普通 \def + \ifx 的写法会在 edef 中崩溃。
 \protected\def\@seccntformat#1{\csname the#1\endcsname
   \csname cumcm@sep@#1\endcsname}
-\newcommand\cumcm@sep@section{、\hspace{1em}}
+\newcommand\cumcm@sep@section{、\hspace{0.25em}}
 \newcommand\cumcm@sep@subsection{\hspace{0.6em}}
 \newcommand\cumcm@sep@subsubsection{\hspace{0.6em}}
 \newcommand\cumcm@sep@paragraph{\hspace{0.5em}}
 \renewcommand\section{\@startsection{section}{1}{\z@}%
-  {-6pt \@plus -2pt \@minus -2pt}{6pt}%
-  {\normalfont\centering\heiti\fontsize{14}{16.8}\selectfont\bfseries}}
+  {-9pt \@plus -2pt \@minus -2pt}{9pt}%
+  {\normalfont\centering\heiti\fontsize{15}{18}\selectfont\bfseries}}
 \renewcommand\subsection{\@startsection{subsection}{2}{\z@}%
   {-6pt \@plus -1pt \@minus -1pt}{6pt}%
   {\normalfont\heiti\fontsize{12}{14.4}\selectfont\bfseries}}
