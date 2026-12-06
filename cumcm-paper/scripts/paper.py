@@ -35,6 +35,7 @@ APPENDIX = "<!-- cumcm:appendix -->"
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 LAYOUT = ASSETS / "layout.tex"
 LAYOUT_FALLBACK = ASSETS / "layout_lualatex.tex"
+APPENDIX_LAYOUT = ASSETS / "appendix.tex"
 # 摘要与结论里最常见的“有气势、没信息”的说法，出现即提示补数字或删句。
 EMPTY_PHRASES = ("显著提升", "大幅改善", "极大提高", "极具鲁棒性", "完美解决", "全面优于",
                  "非常有效", "效果良好", "综上所述", "众所周知")
@@ -1212,6 +1213,9 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
     snapshot = {"claims": bindings, "source_sha256": digest(source),
                 "input_format": mode, "engine": engine, "pdf_backend": toolchain["pdf_backend"],
                 "consistency_inputs": {name: digest(path) for name, path in inputs.items()}}
+    framed_appendix = r"\begin{cumcmAppendixBox}" in raw.split(APPENDIX, 1)[1]
+    if framed_appendix:
+        snapshot["appendix_layout_sha256"] = digest(APPENDIX_LAYOUT)
     if check:
         previous = read_json(report)
         changed = [key for key, value in snapshot.items() if previous.get(key) != value]
@@ -1252,6 +1256,9 @@ def compile_paper(source, manifest, out, check, input_format="auto", engine="aut
             tex_text = tex.read_text(encoding="utf-8")
         else:
             tex_text = annotated
+        if framed_appendix:
+            header = APPENDIX_LAYOUT.read_text(encoding="utf-8")
+            tex_text = tex_text.replace(r"\begin{document}", header + "\n" + r"\begin{document}", 1)
         # 直通 tex 里手写的 [htbp]/[t]/[b] 会被下面强制改成 [H]，先把违规位置记下来提醒作者。
         loose_floats = [spec for spec in re.findall(r"\\begin\{table\}\[([^\]]*)\]", tex_text)
                         if "H" not in spec]

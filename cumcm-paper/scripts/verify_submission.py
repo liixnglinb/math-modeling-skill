@@ -81,14 +81,32 @@ def load_submission(target):
 
 
 def appendix_paths(text):
-    heading = re.search(r"(?m)^[ \t]*附录[ \t]*A[ \t]*文件列表[ \t]*$", text)
+    heading = re.search(
+        r"(?m)^[ \t]*附[ \t]*录[ \t]*(?:A|[1１])[ \t]*(?:(?:支撑材料)?文件列表)?[ \t]*$", text)
     if heading is None:
         return set()
-    section = re.split(r"(?m)^[ \t]*附录[ \t]*[B-Z]", text[heading.end():], maxsplit=1)[0]
+    section = re.split(
+        r"(?m)^[ \t]*附[ \t]*录[ \t]*(?:[B-Z]|[2-9２-９]\d*|[1１]\d+)(?=[ \t\n]|$)",
+        text[heading.end():], maxsplit=1)[0]
     prefixes = tuple(folder + "/" for folder in TOP_FOLDER_ZH.values())
-    lines = {line.strip() for line in section.splitlines()}
-    return {line for line in lines if line == AI_DETAIL_NAME
-            or (line.startswith(prefixes) and re.search(r"(?:/|\.[A-Za-z0-9]{1,8})$", line))}
+    paths = set()
+    for line in section.splitlines():
+        name = re.split(r"[ \t]{2,}", line.strip(), maxsplit=1)[0]
+        if re.match(r"^AI[ \t]*工具使用详情\.pdf(?:[ \t]|$)", name):
+            paths.add(AI_DETAIL_NAME)
+        elif name.startswith(prefixes):
+            if re.search(r"(?:/|\.[A-Za-z0-9]{1,8})$", name):
+                paths.add(name)
+                continue
+            # Some PDF extractors put a short separator between the two columns.
+            first_cell = re.match(r"^(.+?\.[A-Za-z0-9]{1,8})(?=[ \t]+\S)", name)
+            if first_cell:
+                paths.add(first_cell[1])
+    return paths
+
+
+def indexed(name, paths):
+    return name in paths or any(path.endswith("/") and name.startswith(path) for path in paths)
 
 
 def inspect_pdf(blob, path, identity):
@@ -149,14 +167,17 @@ def verify(target, compare_with=None, expect_ai=False, identity=()):
         raise ValueError("论文声明未使用 AI，支撑材料中有使用详情")
 
     paths = appendix_paths(paper)
-    missing = {name for name in paths
-               if name not in support_names
+    missing = {name for name in paths if name not in support_names
                and not (name.endswith("/") and any(p.startswith(name) for p in support_names))}
     if missing:
-        raise ValueError(f"附录 A 所列路径在支撑包中缺失 {sorted(missing)}")
+        raise ValueError(f"附录所列路径在支撑包中缺失 {sorted(missing)}")
     review = []
     if support_names and not paths:
-        review.append("请对照实际支撑包检查附录 A 的文件索引")
+        review.append("请对照实际支撑包检查附录文件清单")
+    elif paths:
+        unlisted = sorted(name for name in support_names if not indexed(name, paths))
+        if unlisted:
+            review.append(f"支撑包有 {len(unlisted)} 个文件未匹配到附录路径，请核对清单：{unlisted[:5]}")
     if declaration is None:
         review.append("未识别到模板 AI 声明，请按当届规定核对实际声明")
 

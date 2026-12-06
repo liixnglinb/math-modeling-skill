@@ -60,9 +60,9 @@ FIGURE_CAPTION = re.compile(r"!\[([^\]\n]*)\]\([ \t]*(?:<([^>\n]+)>|([^\s()<>]+)
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
 REVIEW_ISSUE = re.compile(r"\[(CRITICAL|MAJOR|MINOR)-(\d+)\]")
 
-# Hints that a figure caption states where the data came from and in what unit.
+# Hints that a figure's title or adjacent explanation identifies source and units.
 SOURCE_HINTS = ("来源", "题给", "模拟", "实测", "计算", "绘制", "自绘", "生成", "数据", "仿真")
-UNIT_HINTS = ("单位", "纵轴", "横轴", "（", "(", "%", "箱", "元", "个", "天", "周", "年", "kg", "km")
+UNIT_HINTS = ("单位", "纵轴", "横轴", "无量纲", "%", "箱", "元", "人", "次", "个", "天", "周", "年", "kg", "km")
 
 
 def timestamp():
@@ -396,21 +396,39 @@ def paper_warnings(text, abstract):
     only flag for the independent reviewer (figure provenance/units and numbers
     written by hand instead of bound to a result)."""
     warnings = []
-    for caption, angle, plain in FIGURE_CAPTION.findall(text):
+    titles = re.findall(r"(?m)^(?:图|表)[ \t]*\d+[ \t]{2,}[^\n]+$", text)
+    for image in FIGURE_CAPTION.finditer(text):
+        caption, angle, plain = image.groups()
         target = unquote(angle or plain)
         if re.match(r"^[A-Za-z]+:|^//", target):
             continue
         caption = caption.strip()
         if not caption:
             warnings.append({"type": "figure_caption_empty", "figure": target,
-                             "note": "图注为空，应说明图的对象、单位与来源。"})
+                             "note": "图题为空，请写出编号和名称。"})
             continue
-        if not any(hint in caption for hint in SOURCE_HINTS):
+        titles.append(caption)
+        details = caption
+        number = re.match(r"^图[ \t]*(\d+)", caption)
+        after_image = text[image.end():].partition("\n")[2].lstrip()
+        following = re.split(r"\n[ \t]*\n", after_image, maxsplit=1)[0]
+        if re.match(r"^(?:图注|注)\s*[：:]", following):
+            details += "\n" + following
+        elif number:
+            preceding = re.split(r"\n[ \t]*\n", text[:image.start()].rstrip())[-1]
+            reference = re.compile(rf"图[ \t]*{number[1]}(?!\d)")
+            details += "\n" + "\n".join(paragraph for paragraph in (preceding, following)
+                                       if reference.search(paragraph))
+        if not any(hint in details for hint in SOURCE_HINTS):
             warnings.append({"type": "figure_source_missing", "figure": target, "caption": caption,
-                             "note": "图注未见来源线索（题给/模拟/实测/计算等），请审稿核对。"})
-        if not any(hint in caption for hint in UNIT_HINTS):
+                             "note": "请核对相邻正文或图注说明中的数据来源。"})
+        if not any(hint in details for hint in UNIT_HINTS):
             warnings.append({"type": "figure_unit_missing", "figure": target, "caption": caption,
-                             "note": "图注未见单位线索，请审稿核对坐标轴与数值单位。"})
+                             "note": "请核对相邻说明或坐标轴上的单位。"})
+    bracketed_titles = [title for title in titles if re.search(r"[()（）]", title)]
+    if bracketed_titles:
+        warnings.append({"type": "caption_parentheses", "examples": bracketed_titles[:6],
+                         "note": "图题和表题默认保留编号与名称。括注里的来源、单位和口径移至相邻说明。"})
     # Numbers typed by hand in the abstract bypass claim binding; list for review.
     # 与 paper.py 共用同一套过滤：年份/编号/常数/题给设定不算漏绑。
     stripped = re.sub(r"\A---[ \t]*\n.*?\n---[ \t]*(?:\n|$)", "", abstract, flags=re.S)

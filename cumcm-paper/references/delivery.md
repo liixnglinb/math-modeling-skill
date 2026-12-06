@@ -39,6 +39,8 @@ python scripts/paper.py 项目/paper.md 项目/claims.json --out 项目/build --
 
 图表路径相对源稿目录。正文和附录位置必须分别预留独立行 `<!-- cumcm:body -->` 与 `<!-- cumcm:appendix -->`，脚本自动分页。`claims.json` 将每个 `{{claim:编号}}` 绑定到相对路径下的 JSON 结果、JSON Pointer、数值精度及证据。数值主张可复用，单纯推导稿可提供空对象。
 
+编号附录区块的用法见 [论文模板](../assets/paper-template.md)。使用 `cumcmAppendixBox` 时自动加载附录样式，运行所需 TeX 包为 `tcolorbox`、`fvextra` 及其依赖。回到最终成品，逐页检查附录框底边是否接上侧边，清单路径是否能对应包内文件。
+
 同目录可提供 `claims.json` 和结果文件给审稿。`paper.py --check` 仅核对已生成且保留原绑定记录的论文，发现绑定数字、源稿或排版文件变化即要求复查。**手写数字、文献、公式和结论的实质正确性不由绑定保证，需要独立审稿复核**（见 [审稿](review.md)）；审计报告里的 `warnings` 会列出图表缺单位/来源、摘要手写数字、宽表多 `c` 列、符号表一行多符号、`\noindent` 误用、模型评价写成散文（`evaluation_not_itemized`）等待核对线索。
 
 源稿同目录的 `glossary.json`、`symbols.md`、`assumptions.md` 会进入版本指纹。`scripts/consistency_check.py` 自动执行：术语禁用别名定位行号（`term_alias`，error，令 `consistency_ok=false`）、文末孤立文献与正文越界/断号（warning）、高频符号未登记（warning）、关键假设未在评价/局限性中复核（warning）。文献真实性及“引用句到底借鉴了什么”仍需人工/独立审稿核实，静态编号匹配不能替代文献对话。

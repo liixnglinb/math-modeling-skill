@@ -1,0 +1,61 @@
+% Numbered appendix blocks with a plain file index and closed continuation frames.
+\usepackage[breakable,skins]{tcolorbox}
+\usepackage{fvextra}
+
+\newcommand{\cumcmAppendixRuleWidth}{0.55pt}
+\newcommand{\cumcmAppendixTitle}[2]{%
+  \parbox{\linewidth}{%
+    \raggedright\setlength{\parindent}{0pt}%
+    \small\textbf{#1}\strut\par
+    \vspace{2pt}\makebox[0pt][l]{\hspace{-8pt}\rule{\dimexpr\linewidth+16pt\relax}{0.4pt}}\par
+    \vspace{2pt}\textbf{介绍}\enspace #2\strut
+  }%
+}
+
+\newtcolorbox{cumcmAppendixBox}[2]{%
+  enhanced,breakable,sharp corners,
+  boxrule=\cumcmAppendixRuleWidth,titlerule=\cumcmAppendixRuleWidth,
+  bottomrule at break=\cumcmAppendixRuleWidth,
+  % The split skins paint the interior down to the bottom edge.
+  overlay first and middle={%
+    \fill[tcbcolframe] (frame.south west)
+      rectangle ([yshift=\cumcmAppendixRuleWidth]frame.south east);
+  },
+  colframe=black!78,colback=white,colbacktitle=black!16,coltitle=black,
+  boxsep=0pt,left=8pt,right=8pt,top=6pt,bottom=6pt,
+  lefttitle=8pt,righttitle=8pt,toptitle=4pt,bottomtitle=4pt,
+  fonttitle=\normalfont,title={\cumcmAppendixTitle{#1}{#2}},
+  title after break={\cumcmAppendixTitle{#1\enspace 续}{#2}},
+  before skip=8pt,after skip=8pt
+}
+
+\newcommand{\cumcmAppendixRow}[2]{%
+  \par
+  {\fontsize{9.7}{11.7}\selectfont\setlength{\parindent}{0pt}%
+    \parbox[t]{0.48\linewidth}{\raggedright\strut #1\strut}%
+    \hfill
+    \parbox[t]{0.50\linewidth}{\raggedright\strut #2\strut}\par
+  }%
+}
+\newcommand{\CumcmAppendixListHead}{%
+  \cumcmAppendixRow{\textbf{文件名}}{\textbf{功能描述}}\nopagebreak
+}
+% Keep filenames in text mode so Chinese paths stay searchable in the PDF.
+\ExplSyntaxOn
+\tl_new:N \l__cumcm_appendix_filename_tl
+\NewDocumentCommand{\CumcmAppendixFile}{v m}{%
+  \tl_set:Nn \l__cumcm_appendix_filename_tl {#1}
+  \tl_replace_all:Nnn \l__cumcm_appendix_filename_tl {/} {/\allowbreak}
+  \tl_replace_all:Nnn \l__cumcm_appendix_filename_tl {.} {.\allowbreak}
+  \cumcmAppendixRow{%
+    \ifdefined\xeCJKsetup \xeCJKsetup{CJKecglue={}} \fi
+    \ifdefined\ltjsetparameter \ltjsetparameter{xkanjiskip=0pt} \fi
+    \texttt{\tl_use:N \l__cumcm_appendix_filename_tl}
+  }{#2}
+}
+\ExplSyntaxOff
+
+\newcommand{\CumcmAppendixCode}[1]{%
+  \VerbatimInput[fontsize=\footnotesize,numbers=left,numbersep=6pt,xleftmargin=21pt,
+    tabsize=4,breaklines,breakanywhere,breaksymbolleft={},breaksymbolright={}]{#1}%
+}
